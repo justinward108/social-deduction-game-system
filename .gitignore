@@ -5,3 +5,4 @@ data/
 .env
 *.env
 .pytest_cache/
+!deploy/example.env
