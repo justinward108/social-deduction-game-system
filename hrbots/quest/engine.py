@@ -1,0 +1,354 @@
+"""Rules engine for an Avalon-style quest game (5-10 players).
+
+Pure Python, no Discord code. Only game mechanics are implemented here; every
+name a player sees comes from a theme file. Internal role keys are neutral:
+
+  good team:  "loyal" (plain), "oracle" (knows evil), "warden" (sees oracle + mimic)
+  evil team:  "minion" (plain), "assassin" (final guess), "mimic" (looks like the
+              oracle to the warden), "phantom" (hidden from the oracle),
+              "rogue" (unknown to and unaware of the other evil players)
+"""
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, field
+from typing import Optional
+
+
+class GameError(Exception):
+    """Raised when an action is not legal right now. Message is user-facing."""
+
+
+@dataclass
+class Event:
+    kind: str
+    data: dict = field(default_factory=dict)
+    private_to: Optional[int] = None
+
+
+GOOD_ROLES = {"loyal", "oracle", "warden"}
+EVIL_ROLES = {"minion", "assassin", "mimic", "phantom", "rogue"}
+SPECIAL_ROLES = ["oracle", "warden", "assassin", "mimic", "phantom", "rogue"]
+
+TEAM_COUNTS = {5: (3, 2), 6: (4, 2), 7: (4, 3), 8: (5, 3), 9: (6, 3), 10: (6, 4)}
+QUEST_SIZES = {
+    5: [2, 3, 2, 3, 3],
+    6: [2, 3, 4, 3, 4],
+    7: [2, 3, 3, 4, 4],
+    8: [3, 4, 4, 5, 5],
+    9: [3, 4, 4, 5, 5],
+    10: [3, 4, 4, 5, 5],
+}
+MAX_REJECTS = 5          # the fifth rejected team in a row on one quest loses for good
+SEER_AFTER_QUESTS = (2, 3, 4)
+
+PROPOSE = "propose"
+VOTE = "vote"
+QUEST = "quest"
+SEER = "seer"
+ASSASSINATE = "assassinate"
+OVER = "over"
+
+
+def fails_needed(n_players: int, quest_index: int) -> int:
+    """Quest 4 (index 3) needs two fails to fail in games of 7+ players."""
+    return 2 if (n_players >= 7 and quest_index == 3) else 1
+
+
+def validate_roles(n_players: int, specials: list[str]) -> list[str]:
+    """Check and normalise a requested set of special roles. Returns the final list."""
+    if n_players not in TEAM_COUNTS:
+        raise GameError("This game needs 5 to 10 players.")
+    specials = list(dict.fromkeys(specials))  # dedupe, keep order
+    for r in specials:
+        if r not in SPECIAL_ROLES:
+            raise GameError(f"Unknown role: {r}")
+    if "oracle" in specials and "assassin" not in specials:
+        specials.append("assassin")
+    if "warden" in specials and "oracle" not in specials:
+        raise GameError("The warden role needs the oracle in the game.")
+    if "mimic" in specials and "warden" not in specials:
+        raise GameError("The mimic role only matters with the warden in the game.")
+    if "assassin" in specials and "oracle" not in specials:
+        raise GameError("The assassin role needs the oracle in the game.")
+    n_good, n_evil = TEAM_COUNTS[n_players]
+    good = [r for r in specials if r in GOOD_ROLES]
+    evil = [r for r in specials if r in EVIL_ROLES]
+    if len(good) > n_good:
+        raise GameError(f"Too many special good roles for {n_players} players (max {n_good}).")
+    if len(evil) > n_evil:
+        raise GameError(f"Too many special evil roles for {n_players} players (max {n_evil}).")
+    return specials
+
+
+class QuestGame:
+    def __init__(self, player_ids: list[int], specials: list[str] | None = None,
+                 seer_token: bool = False, rng: Optional[random.Random] = None):
+        n = len(player_ids)
+        if len(set(player_ids)) != n:
+            raise GameError("Duplicate players.")
+        specials = validate_roles(n, ["oracle"] if specials is None else specials)
+        self.rng = rng or random.Random()
+        self.specials = specials
+
+        self.seats: list[int] = list(player_ids)
+        self.rng.shuffle(self.seats)
+        n_good, n_evil = TEAM_COUNTS[n]
+        good = [r for r in specials if r in GOOD_ROLES]
+        evil = [r for r in specials if r in EVIL_ROLES]
+        roles = (good + ["loyal"] * (n_good - len(good))
+                 + evil + ["minion"] * (n_evil - len(evil)))
+        self.rng.shuffle(roles)
+        self.roles: dict[int, str] = dict(zip(self.seats, roles))
+
+        self.leader_idx = 0
+        self.quest_index = 0                 # 0..4
+        self.results: list[Optional[bool]] = [None] * 5   # True = success
+        self.fail_counts: list[Optional[int]] = [None] * 5
+        self.rejects = 0                     # rejected teams in a row this quest
+        self.team: list[int] = []
+        self.votes: dict[int, bool] = {}
+        self.cards: dict[int, bool] = {}     # True = success card
+        self.phase = PROPOSE
+        self.winner: Optional[str] = None
+        self.win_reason: Optional[str] = None
+        self.assassin_target: Optional[int] = None
+        self.history: list[dict] = []
+        self.private_log: dict[int, list] = {p: [] for p in self.seats}
+
+        self.seer_enabled = seer_token
+        self.seer_holder: Optional[int] = None
+        self.seer_past: set[int] = set()
+        if seer_token:
+            self.seer_holder = self.seats[(self.leader_idx - 1) % n]
+            self.seer_past.add(self.seer_holder)
+
+    # ------------------------------------------------------------------ info
+    @property
+    def n_players(self) -> int:
+        return len(self.seats)
+
+    @property
+    def leader(self) -> int:
+        return self.seats[self.leader_idx]
+
+    def team_size(self) -> int:
+        return QUEST_SIZES[self.n_players][self.quest_index]
+
+    def is_good(self, pid: int) -> bool:
+        return self.roles[pid] in GOOD_ROLES
+
+    def successes(self) -> int:
+        return sum(1 for r in self.results if r is True)
+
+    def failures(self) -> int:
+        return sum(1 for r in self.results if r is False)
+
+    def assassin(self) -> Optional[int]:
+        return next((p for p, r in self.roles.items() if r == "assassin"), None)
+
+    def knowledge(self, pid: int) -> list[tuple[int, str]]:
+        """What a player learns at the start: [(player, label)].
+
+        Labels: "evil" (known evil), "oracle_or_mimic" (warden's view).
+        """
+        role = self.roles[pid]
+        out: list[tuple[int, str]] = []
+        if role == "oracle":
+            out = [(p, "evil") for p, r in self.roles.items()
+                   if r in EVIL_ROLES and r != "phantom"]
+        elif role == "warden":
+            out = [(p, "oracle_or_mimic") for p, r in self.roles.items()
+                   if r in ("oracle", "mimic")]
+        elif role in EVIL_ROLES and role != "rogue":
+            out = [(p, "evil") for p, r in self.roles.items()
+                   if r in EVIL_ROLES and r != "rogue" and p != pid]
+        out.sort(key=lambda t: self.seats.index(t[0]))  # seat order leaks nothing
+        return out
+
+    def seer_targets(self) -> list[int]:
+        if self.phase != SEER:
+            return []
+        return [p for p in self.seats if p not in self.seer_past]
+
+    # --------------------------------------------------------------- helpers
+    def _require(self, phase: str, actor: Optional[int], expected: Optional[int]):
+        if self.phase == OVER:
+            raise GameError("The game is over.")
+        if self.phase != phase:
+            raise GameError("That action isn't available right now.")
+        if expected is not None and actor != expected:
+            raise GameError("It isn't your turn to do that.")
+
+    def _advance_leader(self):
+        self.leader_idx = (self.leader_idx + 1) % self.n_players
+
+    def _end(self, winner: str, reason: str, events: list[Event]):
+        self.phase = OVER
+        self.winner = winner
+        self.win_reason = reason
+        events.append(Event("game_over", {"winner": winner, "reason": reason,
+                                          "roles": dict(self.roles)}))
+
+    def _next_proposal(self, events: list[Event]):
+        self.team = []
+        self.votes = {}
+        self.cards = {}
+        self.phase = PROPOSE
+        events.append(Event("propose", {"leader": self.leader, "size": self.team_size(),
+                                        "quest": self.quest_index + 1,
+                                        "rejects": self.rejects}))
+
+    # --------------------------------------------------------------- actions
+    def propose(self, actor: int, team: list[int]) -> list[Event]:
+        self._require(PROPOSE, actor, self.leader)
+        team = list(dict.fromkeys(team))
+        if len(team) != self.team_size():
+            raise GameError(f"This quest needs exactly {self.team_size()} players.")
+        if any(p not in self.roles for p in team):
+            raise GameError("Everyone on the team must be in the game.")
+        self.team = team
+        self.votes = {}
+        self.phase = VOTE
+        return [Event("vote_open", {"leader": actor, "team": list(team),
+                                    "quest": self.quest_index + 1})]
+
+    def vote(self, actor: int, approve: bool) -> list[Event]:
+        self._require(VOTE, actor, None)
+        if actor not in self.roles:
+            raise GameError("You're not in this game.")
+        self.votes[actor] = approve
+        events = [Event("vote_cast", {"count": len(self.votes), "needed": self.n_players})]
+        if len(self.votes) == self.n_players:
+            events += self._resolve_vote()
+        return events
+
+    def _resolve_vote(self) -> list[Event]:
+        events: list[Event] = []
+        yes = sum(1 for v in self.votes.values() if v)
+        passed = yes > self.n_players / 2
+        events.append(Event("vote_result", {"votes": dict(self.votes), "passed": passed,
+                                            "team": list(self.team), "leader": self.leader}))
+        self.history.append({"quest": self.quest_index + 1, "leader": self.leader,
+                             "team": list(self.team), "approved": passed,
+                             "votes": dict(self.votes)})
+        self._advance_leader()
+        if passed:
+            self.rejects = 0
+            self.cards = {}
+            self.phase = QUEST
+            events.append(Event("quest_open", {"team": list(self.team),
+                                               "quest": self.quest_index + 1,
+                                               "fails_needed": fails_needed(self.n_players,
+                                                                            self.quest_index)}))
+        else:
+            self.rejects += 1
+            if self.rejects >= MAX_REJECTS:
+                self._end("evil", "rejects", events)
+            else:
+                self._next_proposal(events)
+        return events
+
+    def play_card(self, actor: int, success: bool) -> list[Event]:
+        self._require(QUEST, actor, None)
+        if actor not in self.team:
+            raise GameError("You're not on this quest.")
+        if actor in self.cards:
+            raise GameError("You've already played your card.")
+        if not success and self.is_good(actor):
+            raise GameError("Good players must play success.")
+        self.cards[actor] = success
+        events = [Event("card_played", {"count": len(self.cards), "needed": len(self.team)})]
+        if len(self.cards) == len(self.team):
+            events += self._resolve_quest()
+        return events
+
+    def _resolve_quest(self) -> list[Event]:
+        events: list[Event] = []
+        fails = sum(1 for c in self.cards.values() if not c)
+        need = fails_needed(self.n_players, self.quest_index)
+        success = fails < need
+        q = self.quest_index
+        self.results[q] = success
+        self.fail_counts[q] = fails
+        self.history[-1]["fails"] = fails
+        self.history[-1]["success"] = success
+        events.append(Event("quest_result", {"quest": q + 1, "success": success, "fails": fails,
+                                             "team": list(self.team)}))
+        if self.failures() >= 3:
+            self._end("evil", "quests", events)
+            return events
+        if self.successes() >= 3:
+            if self.assassin() is not None:
+                self.phase = ASSASSINATE
+                events.append(Event("assassinate", {"assassin": self.assassin()}))
+            else:
+                self._end("good", "quests", events)
+            return events
+        self.quest_index += 1
+        if self.seer_enabled and (q + 1) in SEER_AFTER_QUESTS:
+            self.phase = SEER
+            events.append(Event("seer", {"holder": self.seer_holder}))
+            return events
+        self._next_proposal(events)
+        return events
+
+    def use_seer(self, actor: int, target: int) -> list[Event]:
+        self._require(SEER, actor, self.seer_holder)
+        if target not in self.seer_targets():
+            raise GameError("You can't examine that player.")
+        good = self.is_good(target)
+        self.private_log[actor].append(("seer", target, "good" if good else "evil"))
+        events = [Event("seer_result", {"target": target, "good": good}, private_to=actor),
+                  Event("seer_used", {"holder": actor, "target": target})]
+        self.seer_holder = target
+        self.seer_past.add(target)
+        self._next_proposal(events)
+        return events
+
+    def assassinate(self, actor: int, target: int) -> list[Event]:
+        self._require(ASSASSINATE, actor, self.assassin())
+        if target not in self.assassin_choices():
+            raise GameError("Pick a player who isn't on your known evil team.")
+        self.assassin_target = target
+        events: list[Event] = [Event("assassinated", {"assassin": actor, "target": target,
+                                                      "hit": self.roles[target] == "oracle"})]
+        if self.roles[target] == "oracle":
+            self._end("evil", "assassin", events)
+        else:
+            self._end("good", "quests", events)
+        return events
+
+    def assassin_choices(self) -> list[int]:
+        """Players the assassin may pick: anyone not known to the evil team as evil."""
+        a = self.assassin()
+        if a is None:
+            return []
+        known_evil = {p for p, _ in self.knowledge(a)} | {a}
+        return [p for p in self.seats if p not in known_evil]
+
+    # ---------------------------------------------------------- moderation
+    def replace_player(self, old: int, new: int):
+        if old not in self.roles:
+            raise GameError("That person isn't in this game.")
+        if new in self.roles:
+            raise GameError("The replacement is already in this game.")
+
+        def swap(x):
+            return new if x == old else x
+
+        self.seats = [swap(p) for p in self.seats]
+        self.roles = {swap(p): r for p, r in self.roles.items()}
+        self.private_log = {swap(p): v for p, v in self.private_log.items()}
+        self.votes = {swap(p): v for p, v in self.votes.items()}
+        self.cards = {swap(p): v for p, v in self.cards.items()}
+        self.team = [swap(p) for p in self.team]
+        self.seer_holder = swap(self.seer_holder)
+        self.seer_past = {swap(p) for p in self.seer_past}
+        for log in self.private_log.values():
+            for i, entry in enumerate(log):
+                log[i] = (entry[0], swap(entry[1]), entry[2])
+        for h in self.history:
+            h["leader"] = swap(h["leader"])
+            h["team"] = [swap(p) for p in h["team"]]
+            h["votes"] = {swap(p): v for p, v in h["votes"].items()}

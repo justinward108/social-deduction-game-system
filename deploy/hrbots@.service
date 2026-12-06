@@ -1,0 +1,20 @@
+# systemd template: one unit per bot.
+#   sudo systemctl enable --now hrbots@secret_gov
+#   sudo systemctl enable --now hrbots@quest
+# Each instance reads /etc/hrbots/<instance>.env
+[Unit]
+Description=Hidden-role Discord bot (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=modfather
+WorkingDirectory=/opt/hidden-role-bots
+EnvironmentFile=/etc/hrbots/%i.env
+ExecStart=/opt/hidden-role-bots/.venv/bin/python -m hrbots %i
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
