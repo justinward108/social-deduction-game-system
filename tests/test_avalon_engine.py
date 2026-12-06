@@ -2,23 +2,23 @@ import random
 
 import pytest
 
-from hrbots.quest import engine as E
-from hrbots.quest.engine import QuestGame, GameError, validate_roles
+from hrbots.avalon import engine as E
+from hrbots.avalon.engine import AvalonGame, GameError, validate_roles
 
 ALL_COMBOS = [
     [],
-    ["oracle"],
-    ["oracle", "warden"],
-    ["oracle", "warden", "mimic"],
-    ["oracle", "warden", "mimic", "phantom"],
-    ["oracle", "phantom"],
-    ["oracle", "rogue"],
+    ["merlin"],
+    ["merlin", "percival"],
+    ["merlin", "percival", "morgana"],
+    ["merlin", "percival", "morgana", "mordred"],
+    ["merlin", "mordred"],
+    ["merlin", "oberon"],
 ]
 
 
-def play_random(n, specials, seer, seed):
+def play_random(n, specials, lady, seed):
     rng = random.Random(seed)
-    g = QuestGame(list(range(1, n + 1)), specials=specials, seer_token=seer,
+    g = AvalonGame(list(range(1, n + 1)), specials=specials, lady_of_the_lake=lady,
                   rng=random.Random(seed + 7))
     steps = 0
     while g.phase != E.OVER:
@@ -36,8 +36,8 @@ def play_random(n, specials, seer, seed):
                 if g.phase != E.QUEST:
                     break
                 g.play_card(p, True if g.is_good(p) else rng.random() < 0.4)
-        elif g.phase == E.SEER:
-            g.use_seer(g.seer_holder, rng.choice(g.seer_targets()))
+        elif g.phase == E.LADY:
+            g.use_lady(g.lady_holder, rng.choice(g.lady_targets()))
         elif g.phase == E.ASSASSINATE:
             g.assassinate(g.assassin(), rng.choice(g.assassin_choices()))
     return g
@@ -64,21 +64,21 @@ def test_random_games(n):
 
 def test_team_counts():
     for n, (good, evil) in E.TEAM_COUNTS.items():
-        g = QuestGame(list(range(n)), specials=["oracle"], rng=random.Random(n))
+        g = AvalonGame(list(range(n)), specials=["merlin"], rng=random.Random(n))
         assert sum(g.is_good(p) for p in g.seats) == good
         assert sum(not g.is_good(p) for p in g.seats) == evil
 
 
 def test_validate_roles_auto_adds_assassin_and_rejects_bad_combos():
-    assert "assassin" in validate_roles(5, ["oracle"])
+    assert "assassin" in validate_roles(5, ["merlin"])
     with pytest.raises(GameError):
-        validate_roles(5, ["warden"])
+        validate_roles(5, ["percival"])
     with pytest.raises(GameError):
-        validate_roles(5, ["oracle", "phantom", "rogue"])  # 3 evil specials > 2 evil seats
+        validate_roles(5, ["merlin", "mordred", "oberon"])  # 3 evil specials > 2 evil seats
 
 
 def roles_game(n, specials, seed=0):
-    return QuestGame(list(range(1, n + 1)), specials=specials, rng=random.Random(seed))
+    return AvalonGame(list(range(1, n + 1)), specials=specials, rng=random.Random(seed))
 
 
 def who(g, role):
@@ -86,17 +86,17 @@ def who(g, role):
 
 
 def test_knowledge_rules():
-    g = roles_game(10, ["oracle", "warden", "mimic", "phantom", "rogue"])
-    oracle, warden, mimic = who(g, "oracle"), who(g, "warden"), who(g, "mimic")
-    phantom, rogue, assassin = who(g, "phantom"), who(g, "rogue"), who(g, "assassin")
-    seen_by_oracle = {p for p, _ in g.knowledge(oracle)}
-    assert phantom not in seen_by_oracle and rogue in seen_by_oracle and mimic in seen_by_oracle
-    assert {p for p, _ in g.knowledge(warden)} == {oracle, mimic}
-    assert g.knowledge(rogue) == []
+    g = roles_game(10, ["merlin", "percival", "morgana", "mordred", "oberon"])
+    merlin, percival, morgana = who(g, "merlin"), who(g, "percival"), who(g, "morgana")
+    mordred, oberon, assassin = who(g, "mordred"), who(g, "oberon"), who(g, "assassin")
+    seen_by_merlin = {p for p, _ in g.knowledge(merlin)}
+    assert mordred not in seen_by_merlin and oberon in seen_by_merlin and morgana in seen_by_merlin
+    assert {p for p, _ in g.knowledge(percival)} == {merlin, morgana}
+    assert g.knowledge(oberon) == []
     seen_by_assassin = {p for p, _ in g.knowledge(assassin)}
-    assert rogue not in seen_by_assassin and phantom in seen_by_assassin
-    loyal = who(g, "loyal")
-    assert g.knowledge(loyal) == []
+    assert oberon not in seen_by_assassin and mordred in seen_by_assassin
+    servant = who(g, "servant")
+    assert g.knowledge(servant) == []
 
 
 def test_two_fails_needed_on_quest_four_with_seven():
@@ -106,7 +106,7 @@ def test_two_fails_needed_on_quest_four_with_seven():
 
 
 def test_good_cannot_fail_and_no_double_play():
-    g = roles_game(5, ["oracle"])
+    g = roles_game(5, ["merlin"])
     g.propose(g.leader, g.seats[:2])
     for p in g.seats:
         g.vote(p, True)
@@ -120,7 +120,7 @@ def test_good_cannot_fail_and_no_double_play():
 
 
 def test_five_rejects_lose():
-    g = roles_game(6, ["oracle"])
+    g = roles_game(6, ["merlin"])
     for _ in range(5):
         g.propose(g.leader, g.seats[: g.team_size()])
         for p in g.seats:
@@ -138,9 +138,9 @@ def test_leader_rotates_every_vote():
     assert g.leader != first
 
 
-def test_seer_token_passes_and_cannot_return():
-    g = QuestGame(list(range(1, 8)), specials=["oracle"], seer_token=True, rng=random.Random(4))
-    start_holder = g.seer_holder
+def test_lady_passes_and_cannot_return():
+    g = AvalonGame(list(range(1, 8)), specials=["merlin"], lady_of_the_lake=True, rng=random.Random(4))
+    start_holder = g.lady_holder
     assert start_holder == g.seats[-1]  # to the right of the first leader
     # play two successful quests
     for _ in range(2):
@@ -149,21 +149,21 @@ def test_seer_token_passes_and_cannot_return():
             g.vote(p, True)
         for p in list(g.team):
             g.play_card(p, True)
-    assert g.phase == E.SEER
-    assert start_holder not in g.seer_targets()
-    t = g.seer_targets()[0]
-    ev = g.use_seer(start_holder, t)
+    assert g.phase == E.LADY
+    assert start_holder not in g.lady_targets()
+    t = g.lady_targets()[0]
+    ev = g.use_lady(start_holder, t)
     assert ev[0].private_to == start_holder
-    assert g.seer_holder == t and g.phase == E.PROPOSE
+    assert g.lady_holder == t and g.phase == E.PROPOSE
 
 
 def test_assassin_hit_and_miss():
     for hit in (True, False):
-        g = roles_game(5, ["oracle"], seed=9)
+        g = roles_game(5, ["merlin"], seed=9)
         g.phase = E.ASSASSINATE
         g.results = [True, True, True, None, None]
-        oracle = who(g, "oracle")
-        target = oracle if hit else next(p for p in g.assassin_choices() if p != oracle)
+        merlin = who(g, "merlin")
+        target = merlin if hit else next(p for p in g.assassin_choices() if p != merlin)
         g.assassinate(g.assassin(), target)
         assert g.winner == ("evil" if hit else "good")
 
@@ -172,14 +172,14 @@ import json
 
 
 def roundtrip(g):
-    return QuestGame.from_dict(json.loads(json.dumps(g.to_dict())))
+    return AvalonGame.from_dict(json.loads(json.dumps(g.to_dict())))
 
 
 @pytest.mark.parametrize("n", [5, 7, 10])
 def test_timeout_only_games_finish(n):
     for seed in range(60):
-        g = QuestGame(list(range(1, n + 1)), specials=["oracle", "warden", "mimic"] if n >= 7 else ["oracle"],
-                      seer_token=True, rng=random.Random(seed))
+        g = AvalonGame(list(range(1, n + 1)), specials=["merlin", "percival", "morgana"] if n >= 7 else ["merlin"],
+                      lady_of_the_lake=True, rng=random.Random(seed))
         for _ in range(300):
             if g.phase == E.OVER:
                 break
@@ -191,7 +191,7 @@ def test_timeout_only_games_finish(n):
 
 
 def test_vote_and_quest_timeouts():
-    g = QuestGame(list(range(1, 6)), specials=["oracle"], rng=random.Random(3))
+    g = AvalonGame(list(range(1, 6)), specials=["merlin"], rng=random.Random(3))
     g.propose(g.leader, g.seats[:2])
     for p in g.seats[:3]:
         g.vote(p, True)
@@ -202,7 +202,7 @@ def test_vote_and_quest_timeouts():
 
 
 def test_quest_roundtrip_identical():
-    g = QuestGame(list(range(1, 9)), specials=["oracle", "warden", "mimic", "phantom"], seer_token=True,
+    g = AvalonGame(list(range(1, 9)), specials=["merlin", "percival", "morgana", "mordred"], lady_of_the_lake=True,
                   rng=random.Random(5))
     g.propose(g.leader, g.seats[:3])
     for p in g.seats[:5]:

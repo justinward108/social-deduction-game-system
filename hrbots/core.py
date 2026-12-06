@@ -1,4 +1,4 @@
-"""Shared plumbing for both games: themes, the saved game record, routed buttons, helpers.
+"""Shared plumbing for both games: the saved game record, routed buttons, helpers.
 
 * Every button/select has a custom_id  prefix:channel:gameid:action:arg  and is handled
   through discord.py DynamicItems, so buttons keep working after a restart.
@@ -22,24 +22,10 @@ from .errors import GameError  # noqa: F401  (re-exported)
 log = logging.getLogger("hrbots")
 
 ROOT = Path(__file__).resolve().parent.parent
-THEME_DIR = ROOT / "themes"
 
 MIN_PLAYERS = 5
 MAX_PLAYERS = 10
 MAJORITY, HIDDEN = "majority", "hidden"   # the two teams, in neutral words
-
-
-# ---------------------------------------------------------------- themes
-def load_themes(game: str) -> dict[str, dict]:
-    out = {}
-    for path in sorted((THEME_DIR / game).glob("*.json")):
-        try:
-            out[path.stem] = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            log.exception("Bad theme file %s", path)
-    if not out:
-        raise RuntimeError(f"No themes found in {THEME_DIR / game}")
-    return out
 
 
 # ---------------------------------------------------------------- settings
@@ -77,7 +63,6 @@ class Table:
     guild_id: int
     channel_id: int
     host_id: int
-    theme: str
     id: str = field(default_factory=lambda: secrets.token_hex(4))
     cohosts: list[int] = field(default_factory=list)
     former_hosts: list[int] = field(default_factory=list)

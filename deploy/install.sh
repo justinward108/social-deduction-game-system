@@ -9,7 +9,7 @@ apt-get install -y python3 python3-venv
 
 id hrbots >/dev/null 2>&1 || useradd --system --home /opt/hrbots --shell /usr/sbin/nologin hrbots
 mkdir -p /opt/hrbots/app /opt/hrbots/data
-cp -r "$SRC"/hrbots "$SRC"/themes "$SRC"/requirements.txt /opt/hrbots/app/
+cp -r "$SRC"/hrbots "$SRC"/docs "$SRC"/requirements.txt /opt/hrbots/app/
 [ -f /opt/hrbots/app/.env ] || cp "$SRC"/.env.example /opt/hrbots/app/.env
 python3 -m venv /opt/hrbots/venv
 /opt/hrbots/venv/bin/pip install -q -r /opt/hrbots/app/requirements.txt

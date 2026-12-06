@@ -2,11 +2,11 @@
 
 This bot runs two games: **Secret Hitler** (`/sh`) and **The Resistance: Avalon** (`/avalon`).
 Everything below works the same for both; swap `/sh` for `/avalon`. The bot is the GM, so you can
-host and play at the same time.
+host and play at the same time. This guide is also in the bot: `/guide which:Host guide`.
 
 ## Your first game
 
-1. In the game channel: `/sh new` (options: `theme`, `timing`, `step_hours`, `players`).
+1. In the game channel: `/sh new` (options: `timing`, `step_hours`, `players`).
    You're signed up automatically; press **Leave** if you're only hosting.
 2. Players press **Join**. Full? Join puts them on the sub list.
 3. Avalon only: toggle special roles on the signup post (Merlin comes with the Assassin; Percival, Morgana,
@@ -53,7 +53,7 @@ a restart.
 |---|---|---|
 | `timing` | live | live or deadline |
 | `step_hours` | 24 | default length of each step's deadline |
-| `clock` | — | move deadlines to this clock time |
+| `clock` | none | move deadlines to this clock time |
 | `reminders` | 6,1 | reminder hours before a deadline |
 | `on_timeout` | auto | auto or host |
 | `team_chat` | on | private chat for the Fascists / Minions of Mordred |
@@ -112,11 +112,6 @@ Pinned automatically: signups, the start, enacted policies and quest results, ex
 elections, the assassination phase, announcements, deadline changes and the result. If a pin fails
 (permission or Discord's pin limit) the message stays posted and you get one warning; old pins are
 never removed.
-
-## Themes
-
-Themes rename everything players see. They're JSON files in `themes/secret_gov/` and `themes/avalon/`
-on the server; copy one, edit the words, restart the bot, and pick it with `theme:` in `/sh new`.
 
 ## Troubleshooting
 

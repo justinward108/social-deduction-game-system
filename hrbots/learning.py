@@ -1,7 +1,6 @@
 """Private, stateless lessons for both games (same design as The Modfather's /learn).
 
-Never reads or changes a live game. Lessons use the games' real names; a game run with
-another theme renames things but the rules are the same. All text is original wording.
+Never reads or changes a live game. All text is original wording.
 """
 from __future__ import annotations
 
@@ -9,7 +8,7 @@ from dataclasses import dataclass
 
 import discord
 
-from . import config
+from . import guides
 
 
 @dataclass(frozen=True)
@@ -125,7 +124,7 @@ def page(owner: int, index: int, answer: int | None = None):
                                           ("Start over", 0, False, "restart")):
         view.add_item(discord.ui.Button(label=label, style=discord.ButtonStyle.primary, disabled=disabled, row=4,
                                         custom_id=f"learn:{owner}:{max(0, min(dest, len(LESSONS) - 1))}:{action}"))
-    view.add_item(discord.ui.Button(label="Player guide", url=config.PLAYER_GUIDE, row=4))
+    view.add_item(guides.open_button(owner, "player", row=4))
     return embed, view
 
 

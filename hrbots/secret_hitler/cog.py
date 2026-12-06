@@ -1,4 +1,4 @@
-"""Discord front end for the Secret Hitler-style game, on top of the shared BaseGameCog.
+"""Discord front end for Secret Hitler, on top of the shared BaseGameCog.
 
 Everything private (role cards, policy hands, investigation results, peeks) is shown
 with ephemeral messages, with durable copies by DM / player room.
@@ -17,39 +17,41 @@ from .. import timeparse
 from ..base import NO_MENTIONS, BaseGameCog, Guard
 from ..core import HIDDEN, MAJORITY, GameError, Table, mention, reply_ephemeral
 from . import engine as E
-from .engine import SecretGovGame
+from .names import NAMES
+from .engine import SecretHitlerGame
 
 POWER_ICON = {E.INVESTIGATE: "🔍", E.PEEK: "👁️", E.SPECIAL: "🗳️", E.KILL: "💀", None: "⬛"}
 
 
-class SecretGovCog(BaseGameCog):
-    GAME_KEY = "secret_gov"
-    PREFIX = "sg"
+class SecretHitlerCog(BaseGameCog):
+    GAME_KEY = "secret_hitler"
+    PREFIX = "sh"
     COMMAND_GROUP = "sh"
-    DEFAULT_THEME = "secret_hitler"
+    N = NAMES
+    TEAM_NAMES = ("Liberals", "Fascists")
     ICON = "🏛️"
-    ENGINE = SecretGovGame
+    ENGINE = SecretHitlerGame
     HAS_DEATHS = True
     GAME_DESCRIPTION = "Secret Hitler"
 
     # ================================================================ small helpers
     def policy(self, table: Table, p: str) -> str:
-        t = self.T(table)
+        t = self.N
         return f"{t[p + '_emoji']} {t[p + '_policy']}"
 
     def role_name(self, table: Table, role: str) -> str:
-        return self.T(table)[f"{role}_role"]
+        return self.N[f"{role}_role"]
 
     def initials(self, table: Table) -> dict[str, str]:
-        t = self.T(table)
-        b, r = t["blue_policy"][:1].upper(), t["red_policy"][:1].upper()
+        t = self.N
+        b, r = t["liberal_policy"][:1].upper(), t["fascist_policy"][:1].upper()
         if b == r:
             b, r = "B", "R"
-        return {"blue": b, "red": r}
+        return {"liberal": b, "fascist": r}
 
     # ================================================================ base hooks
     def make_game(self, table: Table):
-        return SecretGovGame(table.lobby)
+        return SecretHitlerGame(table.lobby)
 
     def step_key(self, g) -> list:
         return [g.phase, g.round, g.president, g.pending_power]
@@ -61,19 +63,19 @@ class SecretGovCog(BaseGameCog):
         return [e.data["target"] for e in events if e.kind in ("killed", "modkilled")]
 
     def team_of_seat(self, table: Table, uid: int) -> str:
-        return MAJORITY if table.game.roles[uid] == "blue" else HIDDEN
+        return MAJORITY if table.game.roles[uid] == "liberal" else HIDDEN
 
     def team_chat_members(self, table: Table) -> list[int]:
-        # The boss never joins: in larger games they don't know their team, and per the
+        # The hitler never joins: in larger games they don't know their team, and per the
         # host's ruling they're left out at every player count.
-        return [p for p in table.game.seats if table.game.roles[p] == "red"]
+        return [p for p in table.game.seats if table.game.roles[p] == "fascist"]
 
     def team_chat_name(self, table: Table) -> str:
-        return re.sub(r"[^a-z0-9-]+", "-", self.T(table)["red_party"].lower()) + "-chat"
+        return re.sub(r"[^a-z0-9-]+", "-", self.N["fascist_party"].lower()) + "-chat"
 
     def team_label(self, table: Table, team: str) -> str:
-        t = self.T(table)
-        return t["blue_party"] + "s" if team == MAJORITY else t["red_party"] + "s"
+        t = self.N
+        return t["liberal_party"] + "s" if team == MAJORITY else t["fascist_party"] + "s"
 
     def waiting_on(self, table: Table) -> list[int]:
         g = table.game
@@ -84,7 +86,7 @@ class SecretGovCog(BaseGameCog):
         return [g.president]
 
     def step_label(self, table: Table) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         return {
             E.NOMINATE: f"The {t['president']}'s nomination",
             E.VOTE: "The vote",
@@ -104,7 +106,7 @@ class SecretGovCog(BaseGameCog):
         return uid in g.alive
 
     def vote_words(self, table: Table):
-        t = self.T(table)
+        t = self.N
         norm = lambda w: re.sub(r"[^\w\s]", "", w).strip().lower()  # noqa: E731
         return {norm(t["yes"]), "yes"}, {norm(t["no"]), "no"}
 
@@ -114,7 +116,7 @@ class SecretGovCog(BaseGameCog):
 
     def private_text(self, table: Table, ev) -> str:
         if ev.kind == "investigate_result":
-            party = self.T(table)[ev.data["party"] + "_party"]
+            party = self.N[ev.data["party"] + "_party"]
             return f"🔍 {table.name(ev.data['target'])} belongs to the **{party}s**."
         if ev.kind == "peek_result":
             return "👁️ Top three policies (top first): " + ", ".join(self.policy(table, c) for c in ev.data["cards"])
@@ -122,18 +124,18 @@ class SecretGovCog(BaseGameCog):
 
     # ================================================================ text
     def board_embed(self, table: Table, title: Optional[str] = None) -> discord.Embed:
-        g: SecretGovGame = table.game
-        t = self.T(table)
-        blue = t["blue_emoji"] * g.blue_enacted + "⬜" * (E.BLUE_TO_WIN - g.blue_enacted)
+        g: SecretHitlerGame = table.game
+        t = self.N
+        liberal = t["liberal_emoji"] * g.liberal_enacted + "⬜" * (E.LIBERAL_TO_WIN - g.liberal_enacted)
         powers = E.power_table(g.n_players)
-        red = "".join(t["red_emoji"] if i < g.red_enacted else POWER_ICON[powers[i]]
-                      for i in range(E.RED_TO_WIN - 1))
-        red += t["red_emoji"] if g.red_enacted >= E.RED_TO_WIN else "🏁"
+        fascist = "".join(t["fascist_emoji"] if i < g.fascist_enacted else POWER_ICON[powers[i]]
+                      for i in range(E.FASCIST_TO_WIN - 1))
+        fascist += t["fascist_emoji"] if g.fascist_enacted >= E.FASCIST_TO_WIN else "🏁"
         tracker = "●" * g.election_tracker + "○" * (E.CHAOS_AT - g.election_tracker)
         e = discord.Embed(title=title or t["title"], color=0x2B2D31)
-        e.add_field(name=f"{t['blue_policy']} track ({g.blue_enacted}/{E.BLUE_TO_WIN})", value=blue, inline=False)
-        e.add_field(name=f"{t['red_policy']} track ({g.red_enacted}/{E.RED_TO_WIN})",
-                    value=red + f"\n🔍 inspect · 👁️ peek · 🗳️ special · 💀 {t['power_kill'].lower()}",
+        e.add_field(name=f"{t['liberal_policy']} track ({g.liberal_enacted}/{E.LIBERAL_TO_WIN})", value=liberal, inline=False)
+        e.add_field(name=f"{t['fascist_policy']} track ({g.fascist_enacted}/{E.FASCIST_TO_WIN})",
+                    value=fascist + f"\n🔍 inspect · 👁️ peek · 🗳️ special · 💀 {t['power_kill'].lower()}",
                     inline=False)
         e.add_field(name="Failed governments", value=f"{tracker}  (3 = chaos)", inline=True)
         e.add_field(name="Deck / discard", value=f"{len(g.deck)} / {len(g.discard)}", inline=True)
@@ -150,10 +152,10 @@ class SecretGovCog(BaseGameCog):
                 tags.append("needs a sub")
             seats.append(table.name(p) + (f" — {', '.join(tags)}" if tags else ""))
         e.add_field(name="Seating (turn order)", value="\n".join(seats), inline=False)
-        if g.red_enacted >= E.BOSS_DANGER and g.phase != E.OVER:
-            e.add_field(name="⚠️ Danger", value=f"Electing {t['boss_role']} as {t['chancellor']} now wins "
-                        f"the game for the {t['red_party']}s.", inline=False)
-        if g.red_enacted >= E.VETO_UNLOCK and g.phase != E.OVER:
+        if g.fascist_enacted >= E.HITLER_DANGER and g.phase != E.OVER:
+            e.add_field(name="⚠️ Danger", value=f"Electing {t['hitler_role']} as {t['chancellor']} now wins "
+                        f"the game for the {t['fascist_party']}s.", inline=False)
+        if g.fascist_enacted >= E.VETO_UNLOCK and g.phase != E.OVER:
             e.add_field(name="Veto", value="Veto power is unlocked.", inline=False)
         if table.deadline and g.phase != E.OVER:
             e.add_field(name="Deadline", value=f"{self.step_label(table)}: {self.deadline_line(table)}", inline=False)
@@ -162,46 +164,46 @@ class SecretGovCog(BaseGameCog):
         return e
 
     def role_text(self, table: Table, uid: int) -> str:
-        g: SecretGovGame = table.game
-        t = self.T(table)
+        g: SecretHitlerGame = table.game
+        t = self.N
         role = g.roles[uid]
         lines = [f"## You are **{self.role_name(table, role)}**",
                  f"Team: **{t[g.party_of(uid) + '_party']}s**"]
-        if role == "blue":
-            lines.append(f"Pass {E.BLUE_TO_WIN} {t['blue_policy']} policies, or {t['kill_verb']} {t['boss_role']}.")
+        if role == "liberal":
+            lines.append(f"Pass {E.LIBERAL_TO_WIN} {t['liberal_policy']} policies, or {t['kill_verb']} {t['hitler_role']}.")
         else:
-            lines.append(f"Pass {E.RED_TO_WIN} {t['red_policy']} policies, or get {t['boss_role']} elected "
-                         f"{t['chancellor']} after {E.BOSS_DANGER} {t['red_policy']} policies.")
+            lines.append(f"Pass {E.FASCIST_TO_WIN} {t['fascist_policy']} policies, or get {t['hitler_role']} elected "
+                         f"{t['chancellor']} after {E.HITLER_DANGER} {t['fascist_policy']} policies.")
         known = g.knowledge(uid)
         if known:
             lines.append("**Your teammates:**")
             lines += [f"• {table.name(p)} — {self.role_name(table, r)}" for p, r in known]
-        elif role == "boss":
+        elif role == "hitler":
             lines.append("You don't know who your teammates are. They know you.")
-        if role == "red" and "team" in table.channels:
-            lines.append(f"Your team chat: <#{table.channels['team']}> ({t['boss_role']} isn't in it).")
+        if role == "fascist" and "team" in table.channels:
+            lines.append(f"Your team chat: <#{table.channels['team']}> ({t['hitler_role']} isn't in it).")
         lines.append(f"\n_Keep this secret. `/{self.COMMAND_GROUP} role` shows it again._")
         return "\n".join(lines)
 
     def info_text(self, table: Table, uid: int) -> str:
-        g: SecretGovGame = table.game
+        g: SecretHitlerGame = table.game
         out = []
         for entry in g.private_log.get(uid, []):
             if entry[0] == "peek":
                 out.append("👁️ Peek (top first): " + ", ".join(self.policy(table, c) for c in entry[1]))
             elif entry[0] == "investigate":
-                out.append(f"🔍 {table.name(entry[1])}: **{self.T(table)[entry[2] + '_party']}**")
+                out.append(f"🔍 {table.name(entry[1])}: **{self.N[entry[2] + '_party']}**")
         return "\n".join(out) or "You have no private results yet."
 
     def start_text(self, table: Table) -> str:
-        g, t = table.game, self.T(table)
-        n_blue, n_red = E.ROLE_COUNTS[g.n_players]
-        boss_note = (f"{t['boss_role']} knows the {t['red_party']}" if g.n_players <= 6
-                     else f"{t['boss_role']} does not know the {t['red_party']}s")
+        g, t = table.game, self.N
+        n_liberal, n_fascist = E.ROLE_COUNTS[g.n_players]
+        hitler_note = (f"{t['hitler_role']} knows the {t['fascist_party']}" if g.n_players <= 6
+                     else f"{t['hitler_role']} does not know the {t['fascist_party']}s")
         return (f"# {self.ICON} {t['title']} begins!\n{' '.join(mention(p) for p in g.seats)}\n"
-                f"{g.n_players} players: {n_blue} {t['blue_role']}s, {n_red} {t['red_role']}"
-                f"{'s' if n_red > 1 else ''} and {t['boss_role']}. The {t['red_party']}s know each other; "
-                f"{boss_note}.\n**Everyone: press the button to see your secret role.**")
+                f"{g.n_players} players: {n_liberal} {t['liberal_role']}s, {n_fascist} {t['fascist_role']}"
+                f"{'s' if n_fascist > 1 else ''} and {t['hitler_role']}. The {t['fascist_party']}s know each other; "
+                f"{hitler_note}.\n**Everyone: press the button to see your secret role.**")
 
     def overview_text(self, table: Table) -> str:
         g = table.game
@@ -213,10 +215,10 @@ class SecretGovCog(BaseGameCog):
                          + ("" if p in g.alive else " ☠️") for p in g.seats)
 
     def rules_text(self, table: Optional[Table]) -> str:
-        return rules_text(self.T(table) if table else self.themes[self.DEFAULT_THEME])
+        return rules_text(self.N)
 
     def vote_text(self, table: Table) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         waiting = [table.name(p) for p in g.alive if p not in g.votes]
         return (f"🗳️ **Vote:** {t['president']} {mention(g.president)} with {t['chancellor']} "
                 f"{mention(g.chancellor)}\nVoted {len(g.votes)}/{len(g.alive)}. You can change your vote "
@@ -225,8 +227,8 @@ class SecretGovCog(BaseGameCog):
 
     # ================================================================ prompts
     async def post_prompt(self, table: Table):
-        g: SecretGovGame = table.game
-        t, ui = self.T(table), self.ui
+        g: SecretHitlerGame = table.game
+        t, ui = self.N, self.ui
         dl = f"\n{self.deadline_line(table)}" if table.deadline else ""
         if g.phase == E.NOMINATE:
             opts = [(table.name(p), str(p)) for p in g.eligible_chancellors()]
@@ -268,8 +270,8 @@ class SecretGovCog(BaseGameCog):
 
     # ================================================================ narration
     async def narrate(self, table: Table, events: list):
-        g: SecretGovGame = table.game
-        t = self.T(table)
+        g: SecretHitlerGame = table.game
+        t = self.N
         lines: list[str] = []
         pin = False
         board_after = False
@@ -308,8 +310,8 @@ class SecretGovCog(BaseGameCog):
                 board_after = pin = True
             elif k == "reshuffle":
                 lines.append("🔀 The discard pile is shuffled back into the deck.")
-            elif k == "not_boss":
-                lines.append(f"✅ {table.name(d['chancellor'])} is confirmed **not** {t['boss_role']}.")
+            elif k == "not_hitler":
+                lines.append(f"✅ {table.name(d['chancellor'])} is confirmed **not** {t['hitler_role']}.")
             elif k == "veto_unlocked":
                 lines.append("🛑 Veto power is now unlocked.")
             elif k == "investigated":
@@ -328,9 +330,9 @@ class SecretGovCog(BaseGameCog):
             elif k == "modkilled":
                 lines.append(f"🚫 The host removed {table.name(d['target'])} from the game.")
                 pin = True
-                if d["boss"]:
+                if d["hitler"]:
                     await self.tell_host(table, f"{' '.join(mention(u) for u in table.host_ids())} The player you "
-                                         f"removed was {t['boss_role']}. The game doesn't decide this for you: "
+                                         f"removed was {t['hitler_role']}. The game doesn't decide this for you: "
                                          f"use `/{self.COMMAND_GROUP} host end` with the winner your rules call for.")
             elif k == "veto_proposed":
                 lines.append(f"🛑 {table.name(d['chancellor'])} proposes a veto.")
@@ -347,10 +349,10 @@ class SecretGovCog(BaseGameCog):
             await self.post(table, embed=self.board_embed(table))
 
     async def post_game_over(self, table: Table, lines: list[str]):
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         reason = {"policies": "by passing enough policies",
-                  "boss_elected": f"by electing {t['boss_role']} as {t['chancellor']}",
-                  "boss_killed": f"because {t['boss_role']} was {t['killed_verb']}"}[g.win_reason]
+                  "hitler_elected": f"by electing {t['hitler_role']} as {t['chancellor']}",
+                  "hitler_killed": f"because {t['hitler_role']} was {t['killed_verb']}"}[g.win_reason]
         lines.append(f"# 🏆 The {t[g.winner + '_party']}s win {reason}!")
         e = self.board_embed(table, title="Final board")
         e.add_field(name="Roles", value=self.reveal_lines(table), inline=False)
@@ -358,9 +360,9 @@ class SecretGovCog(BaseGameCog):
 
     # ================================================================ buttons
     async def handle_game_component(self, inter, table, act, arg, values):
-        g: SecretGovGame = table.game
+        g: SecretHitlerGame = table.game
         uid = inter.user.id
-        t = self.T(table)
+        t = self.N
         rtag = f"r{g.round}"
         step_before = self.step_key(g)
 
@@ -444,8 +446,8 @@ class SecretGovCog(BaseGameCog):
         raise GameError("Unknown action.")
 
     async def show_hand(self, inter, table: Table):
-        g: SecretGovGame = table.game
-        uid, t, rtag = inter.user.id, self.T(table), f"r{g.round}"
+        g: SecretHitlerGame = table.game
+        uid, t, rtag = inter.user.id, self.N, f"r{g.round}"
         if g.phase == E.LEG_PRES and uid == g.president:
             items = [self.ui.button(table, f"Discard {t[c + '_policy']}", "discard", f"{i}_{rtag}",
                                     emoji=t[c + "_emoji"]) for i, c in enumerate(g.pres_hand)]
@@ -471,13 +473,13 @@ class SecretGovCog(BaseGameCog):
                 if not h.get("chaos") and (h.get("policy") or h.get("vetoed"))]
 
     def claims_board(self, table: Table, history: bool = False) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         ini = self.initials(table)
         rows = []
         for h in self.legislative_governments(table):
             r = h["round"]
-            pc = table.claims.get(f"gov:{r}:{h['president']}")
-            cc = table.claims.get(f"gov:{r}:{h['chancellor']}")
+            pc = table.claims.get(f"government:{r}:{h['president']}")
+            cc = table.claims.get(f"government:{r}:{h['chancellor']}")
             outcome = (f"enacted {self.policy(table, h['policy'])}" if h.get("policy") else "vetoed")
             line = (f"**R{r}** {table.name(h['president'])} → {table.name(h['chancellor'])} ({outcome}): "
                     f"{t['president']} {pc['cards'] if pc else '—'}, {t['chancellor']} {cc['cards'] if cc else '—'}")
@@ -506,7 +508,7 @@ class SecretGovCog(BaseGameCog):
                 rows.append(line)
             elif key.startswith("note:"):
                 rows.append(f"📝 {table.name(c['uid'])}: {c['text']}")
-        legend = f"Letters: {ini['blue']} = {t['blue_policy']}, {ini['red']} = {t['red_policy']}. Claims are not checked against the real cards."
+        legend = f"Letters: {ini['liberal']} = {t['liberal_policy']}, {ini['fascist']} = {t['fascist_policy']}. Claims are not checked against the real cards."
         out = "\n".join(rows) or "No claims yet."
         if history and table.claim_log:
             out += "\n\n**Claim history**\n" + "\n".join(
@@ -514,10 +516,10 @@ class SecretGovCog(BaseGameCog):
         return out + "\n_" + legend + "_"
 
     def vote_stats(self, table: Table, full: bool) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         rows = []
         for p in g.seats:
-            ja = nein = ja_red = ja_blue = ja_veto = ja_team = elections = 0
+            ja = nein = ja_fascist = ja_liberal = ja_veto = ja_team = elections = 0
             for h in g.history:
                 if "votes" not in h or p not in h["votes"]:
                     continue
@@ -525,25 +527,25 @@ class SecretGovCog(BaseGameCog):
                 v = h["votes"][p]
                 if v:
                     ja += 1
-                    if h.get("policy") == "red":
-                        ja_red += 1
-                    elif h.get("policy") == "blue":
-                        ja_blue += 1
+                    if h.get("policy") == "fascist":
+                        ja_fascist += 1
+                    elif h.get("policy") == "liberal":
+                        ja_liberal += 1
                     elif h.get("vetoed"):
                         ja_veto += 1
-                    if full and any(g.roles.get(x) != "blue" for x in (h["president"], h["chancellor"])):
+                    if full and any(g.roles.get(x) != "liberal" for x in (h["president"], h["chancellor"])):
                         ja_team += 1
                 else:
                     nein += 1
-            pct = f"{100 * ja_red / (ja_red + ja_blue):.0f}%" if ja_red + ja_blue else "—"
+            pct = f"{100 * ja_fascist / (ja_fascist + ja_liberal):.0f}%" if ja_fascist + ja_liberal else "—"
             line = (f"**{table.name(p)}** — {t['yes']} {ja} · {t['no']} {nein} · {t['yes']} on "
-                    f"{t['blue_policy']} {ja_blue} / {t['red_policy']} {ja_red} / vetoed {ja_veto} · "
-                    f"{t['red_policy']} share {pct}")
+                    f"{t['liberal_policy']} {ja_liberal} / {t['fascist_policy']} {ja_fascist} / vetoed {ja_veto} · "
+                    f"{t['fascist_policy']} share {pct}")
             if full:
-                line += f" · {t['yes']} on governments with a {t['red_party']} member: {ja_team}"
+                line += f" · {t['yes']} on governments with a {t['fascist_party']} member: {ja_team}"
                 line += f"  _({self.role_name(table, g.roles[p])})_"
             rows.append(line)
-        head = ("Votes on every government. 'Share' = enacted " + t["red_policy"] + " ÷ all enacted, among "
+        head = ("Votes on every government. 'Share' = enacted " + t["fascist_policy"] + " ÷ all enacted, among "
                 "governments the player voted " + t["yes"] + " on.")
         if not full:
             head += " Only public results are used while the game runs."
@@ -586,17 +588,17 @@ class SecretGovCog(BaseGameCog):
                     if h.get("skipped"):
                         rows.append(f"R{h['round']}: {table.name(h['president'])} didn't nominate in time")
                         continue
-                    gov = f"{table.name(h['president'])} + {table.name(h['chancellor'])}"
+                    government = f"{table.name(h['president'])} + {table.name(h['chancellor'])}"
                     yes = sum(1 for v in h.get("votes", {}).values() if v)
                     tally = f" ({yes}/{len(h.get('votes', {}))})" if h.get("votes") else ""
                     if h.get("rejected"):
-                        rows.append(f"R{h['round']}: {gov} — rejected{tally}")
+                        rows.append(f"R{h['round']}: {government} — rejected{tally}")
                     elif h.get("vetoed"):
-                        rows.append(f"R{h['round']}: {gov}{tally} — vetoed")
-                    elif h.get("boss_elected"):
-                        rows.append(f"R{h['round']}: {gov}{tally} — elected (game over)")
+                        rows.append(f"R{h['round']}: {government}{tally} — vetoed")
+                    elif h.get("hitler_elected"):
+                        rows.append(f"R{h['round']}: {government}{tally} — elected (game over)")
                     else:
-                        rows.append(f"R{h['round']}: {gov}{tally} → {cog.policy(table, h['policy'])}")
+                        rows.append(f"R{h['round']}: {government}{tally} → {cog.policy(table, h['policy'])}")
                 await reply_ephemeral(inter, "\n".join(rows[-40:]) or "Nothing yet.")
 
         @group.command(name="votes", description="How everyone voted on a government, or every vote in order")
@@ -605,7 +607,7 @@ class SecretGovCog(BaseGameCog):
         async def votes(inter: discord.Interaction, round: Optional[int] = None, history: bool = False):
             async with Guard(inter):
                 table = await cog.table_or_last(inter)
-                t = cog.T(table)
+                t = cog.N
                 voted = [h for h in table.game.history if h.get("votes")]
                 if not voted:
                     raise GameError("No vote has finished yet.")
@@ -646,8 +648,8 @@ class SecretGovCog(BaseGameCog):
                                round="Which government (default: your latest one)",
                                inspected="Who you say you inspected", result="What you say they are",
                                peek="The top three you say you saw", note="Any other claim")
-        @app_commands.choices(result=[app_commands.Choice(name="Majority party", value="blue"),
-                                      app_commands.Choice(name="Hidden party", value="red")])
+        @app_commands.choices(result=[app_commands.Choice(name="Liberal", value="liberal"),
+                                      app_commands.Choice(name="Fascist", value="fascist")])
         async def claim(inter: discord.Interaction, cards: Optional[str] = None, round: Optional[int] = None,
                         inspected: Optional[discord.Member] = None, result: Optional[str] = None,
                         peek: Optional[str] = None, note: Optional[app_commands.Range[str, 1, 300]] = None):
@@ -661,7 +663,7 @@ class SecretGovCog(BaseGameCog):
                     if cards:
                         cards = cards.upper().replace(" ", "")
                         if not cards or set(cards) - letters:
-                            raise GameError(f"Use only {ini['blue']} and {ini['red']} for cards.")
+                            raise GameError(f"Use only {ini['liberal']} and {ini['fascist']} for cards.")
                         govs = [h for h in cog.legislative_governments(table)
                                 if uid in (h["president"], h["chancellor"]) and (round is None or h["round"] == round)]
                         if not govs:
@@ -671,8 +673,8 @@ class SecretGovCog(BaseGameCog):
                         seat = "president" if h["president"] == uid else "chancellor"
                         need = 3 if seat == "president" else 2
                         if len(cards) != need:
-                            raise GameError(f"As {cog.T(table)[seat]} in round {h['round']} you'd claim {need} cards.")
-                        table.claims[f"gov:{h['round']}:{uid}"] = {"round": h["round"], "uid": uid,
+                            raise GameError(f"As {cog.N[seat]} in round {h['round']} you'd claim {need} cards.")
+                        table.claims[f"government:{h['round']}:{uid}"] = {"round": h["round"], "uid": uid,
                                                                    "seat": seat, "cards": cards}
                         said.append(f"R{h['round']} cards: **{cards}**")
                     if inspected or result:
@@ -680,11 +682,11 @@ class SecretGovCog(BaseGameCog):
                             raise GameError("Give both who you inspected and the result.")
                         table.claims[f"inv:{uid}:{inspected.id}"] = {"uid": uid, "target": inspected.id,
                                                                      "result": result}
-                        said.append(f"{table.name(inspected.id)} is **{cog.T(table)[result + '_party']}**")
+                        said.append(f"{table.name(inspected.id)} is **{cog.N[result + '_party']}**")
                     if peek:
                         peek = peek.upper().replace(" ", "")
                         if len(peek) != 3 or set(peek) - letters:
-                            raise GameError(f"A peek claim is three letters of {ini['blue']}/{ini['red']}.")
+                            raise GameError(f"A peek claim is three letters of {ini['liberal']}/{ini['fascist']}.")
                         table.claims[f"peek:{uid}"] = {"uid": uid, "cards": peek}
                         said.append(f"peek showed **{peek}**")
                     if note:
@@ -746,9 +748,9 @@ def passable(pres: str, chan: str) -> bool:
 
 
 def rules_text(t: dict) -> str:
-    B, R, H = t["blue_party"], t["red_party"], t["boss_role"]
+    B, R, H = t["liberal_party"], t["fascist_party"], t["hitler_role"]
     P, C = t["president"], t["chancellor"]
-    bp, rp = t["blue_policy"], t["red_policy"]
+    bp, rp = t["liberal_policy"], t["fascist_policy"]
     text = f"""## {t['title']} — how to play
 **Teams.** Most players are {B}s. A hidden minority are {R}s, and one of them is {H}. The {R}s know each other. With 5–6 players {H} also knows the {R}; with 7+ {H} plays blind.
 
@@ -770,4 +772,4 @@ The deck has 6 {bp} and 11 {rp} policies. `/sh claim` records what you say you d
 
 
 async def setup(bot):
-    await bot.add_cog(SecretGovCog(bot))
+    await bot.add_cog(SecretHitlerCog(bot))

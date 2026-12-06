@@ -9,12 +9,12 @@ from fakes import FakeInteraction, FakeMessage, World, run
 from hrbots import config
 from hrbots.general import GeneralCog, help_page
 from hrbots import learning
-from hrbots.quest import engine as QE
-from hrbots.quest.cog import QuestCog
-from hrbots.secret_gov import engine as E
-from hrbots.secret_gov.cog import SecretGovCog
-from test_gov_flow import gov_step
-from test_quest_flow import quest_step
+from hrbots.avalon import engine as QE
+from hrbots.avalon.cog import AvalonCog
+from hrbots.secret_hitler import engine as E
+from hrbots.secret_hitler.cog import SecretHitlerCog
+from test_secret_hitler_flow import sh_step
+from test_avalon_flow import avalon_step
 
 
 def world(tmp_path, *cogs):
@@ -27,7 +27,7 @@ def test_signups_max_players_subs_and_leave(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         await w.run(cog, "new", w.people[100], players=5)
         for uid in range(101, 106):
             await w.click(cog, uid, "join")
@@ -63,7 +63,7 @@ def test_signup_post_recovery(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(QuestCog)
+        (cog,) = await w.open(AvalonCog)
         await w.run(cog, "new", w.people[100])
         t = cog.table_in_channel(w.channel.id)
         old = t.msgs["signup"]
@@ -80,7 +80,7 @@ def test_member_leaving_server_requests_replacement(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         t = await w.lobby(cog, list(range(100, 107)))
         await cog.on_member_remove(w.people[103])
         assert 103 in t.needs_replacement
@@ -90,20 +90,20 @@ def test_member_leaving_server_requests_replacement(tmp_path):
 
 
 # ---------------------------------------------------------------- re-entry rule
-def test_hidden_team_player_cannot_return_to_majority_seat(tmp_path):
+def test_fascist_cannot_return_as_liberal(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         t = await w.lobby(cog, list(range(100, 107)))
         g = t.game
-        red = next(p for p in g.seats if g.roles[p] != "blue")
-        blues = [p for p in g.seats if g.roles[p] == "blue" and p != 100]
-        # red player 'red' is replaced by an outsider, then tries to come back into a blue seat
-        await w.run(cog, "host replace", w.people[100], player=w.people[red], new=w.people[110])
-        inter = await w.run(cog, "host replace", w.people[100], player=w.people[blues[0]], new=w.people[red])
-        assert any("hidden team" in m.content for m in w.channel.messages if m.ephemeral)
-        assert g.roles.get(red) is None
+        fascist = next(p for p in g.seats if g.roles[p] != "liberal")
+        liberals = [p for p in g.seats if g.roles[p] == "liberal" and p != 100]
+        # fascist player 'fascist' is replaced by an outsider, then tries to come back into a liberal seat
+        await w.run(cog, "host replace", w.people[100], player=w.people[fascist], new=w.people[110])
+        inter = await w.run(cog, "host replace", w.people[100], player=w.people[liberals[0]], new=w.people[fascist])
+        assert any("already played for the Fascists" in m.content for m in w.channel.messages if m.ephemeral)
+        assert g.roles.get(fascist) is None
         await w.store.close()
 
     run(go())
@@ -114,7 +114,7 @@ def test_non_playing_host_gets_secret_overview_and_team_chat(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         t = await w.lobby(cog, list(range(101, 108)), host=100)   # host 100 isn't playing
         assert not t.hosts_play() and t.host_room_secret
         host_room = w.guild.get_channel(t.channels["host"])
@@ -142,13 +142,13 @@ def test_playing_host_gets_no_secrets(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         t = await w.lobby(cog, list(range(100, 107)), host=100)
         host_room = w.guild.get_channel(t.channels["host"])
         assert t.hosts_play() and not t.host_room_secret
         assert not any("secret" in m.content.lower() and "•" in m.content for m in host_room.messages)
         g = t.game
-        if g.roles[100] == "blue":
+        if g.roles[100] == "liberal":
             assert not w.guild.get_channel(t.channels["team"]).can_view(w.people[100])
         await w.store.close()
 
@@ -159,7 +159,7 @@ def test_transfer_and_assistants(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(QuestCog)
+        (cog,) = await w.open(AvalonCog)
         t = await w.lobby(cog, list(range(101, 106)), host=100)
         await w.run(cog, "host assistant", w.people[100], member=w.people[110], scope="gm")
         host_room = w.guild.get_channel(t.channels["host"])
@@ -180,7 +180,7 @@ def test_deadlines_reminders_and_auto_timeout(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         await w.run(cog, "new", w.people[100], timing="deadline", step_hours=2.0)
         for uid in range(101, 107):
             await w.click(cog, uid, "join")
@@ -204,7 +204,7 @@ def test_host_decides_timeouts_then_skip_and_extend(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(QuestCog)
+        (cog,) = await w.open(AvalonCog)
         await w.run(cog, "new", w.people[100], timing="deadline")
         await w.run(cog, "host settings", w.people[100], on_timeout="host")
         for uid in range(101, 105):
@@ -230,7 +230,7 @@ def test_timeout_only_game_finishes_through_discord(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         await w.run(cog, "new", w.people[100], timing="deadline")
         for uid in range(101, 108):
             await w.click(cog, uid, "join")
@@ -258,7 +258,7 @@ def test_typed_votes(tmp_path, monkeypatch):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         t = await w.lobby(cog, list(range(100, 107)))
         g = t.game
         await w.click(cog, g.president, "nominate", [str(g.eligible_chancellors()[0])])
@@ -283,10 +283,10 @@ def test_gov_claims_flag_conflicts(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         t = await w.lobby(cog, list(range(100, 107)))
         g = t.game
-        g.deck = ["blue", "blue", "red"] + g.deck
+        g.deck = ["liberal", "liberal", "fascist"] + g.deck
         pres, chan = g.president, g.eligible_chancellors()[0]
         await w.click(cog, pres, "nominate", [str(chan)])
         for p in list(g.alive):
@@ -300,7 +300,7 @@ def test_gov_claims_flag_conflicts(tmp_path):
         await w.run(cog, "claim", w.people[chan], cards="FF")
         board = cog.claims_board(t)
         assert "claims conflict" in board
-        await w.run(cog, "claim", w.people[pres], inspected=w.people[chan], result="red")
+        await w.run(cog, "claim", w.people[pres], inspected=w.people[chan], result="fascist")
         assert "no public record of that inspection" in cog.claims_board(t)
         await w.run(cog, "unclaim", w.people[chan])
         assert "FF" not in cog.claims_board(t)
@@ -315,11 +315,11 @@ def test_quest_counterclaims(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(QuestCog)
+        (cog,) = await w.open(AvalonCog)
         t = await w.lobby(cog, list(range(100, 107)))
-        await w.run(cog, "claim", w.people[101], role="oracle")
-        await w.run(cog, "claim", w.people[102], role="oracle")
-        await w.run(cog, "claim", w.people[103], role="phantom")
+        await w.run(cog, "claim", w.people[101], role="merlin")
+        await w.run(cog, "claim", w.people[102], role="merlin")
+        await w.run(cog, "claim", w.people[103], role="mordred")
         board = cog.claims_board(t)
         assert "counterclaim" in board and "isn't in this game" in board
         await w.store.close()
@@ -332,16 +332,16 @@ def test_votestats_hide_alignment_until_the_end(tmp_path):
     rng = random.Random(2)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         t = await w.lobby(cog, list(range(100, 107)))
         for _ in range(8):
-            await gov_step(w, cog, rng)
+            await sh_step(w, cog, rng)
         mid = cog.vote_stats(t, full=False)
         assert "governments with a" not in mid
         for role in ("Fascist", "Hitler"):
             assert f"({role})" not in mid
         for _ in range(400):
-            if not await gov_step(w, cog, rng):
+            if not await sh_step(w, cog, rng):
                 break
         await w.run(cog, "votestats", w.people[100])
         last = next(m for m in reversed(w.channel.messages) if m.ephemeral and "Votes on every" in m.content)
@@ -355,7 +355,7 @@ def test_vote_history_with_times(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(QuestCog)
+        (cog,) = await w.open(AvalonCog)
         t = await w.lobby(cog, list(range(100, 105)))
         g = t.game
         await w.click(cog, g.leader, "propose", [str(p) for p in g.seats[:2]])
@@ -377,10 +377,10 @@ def test_modkill_and_end_and_cleanup(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         t = await w.lobby(cog, list(range(100, 108)))
         g = t.game
-        victim = next(p for p in g.alive if p != g.president and g.roles[p] != "boss")
+        victim = next(p for p in g.alive if p != g.president and g.roles[p] != "hitler")
         await w.run(cog, "host modkill", w.people[100], player=w.people[victim], reason="inactive")
         assert victim not in g.alive and not w.channel.can_send(w.people[victim])
         await w.run(cog, "host announce", w.people[100], text="Day two starts soon")
@@ -402,7 +402,7 @@ def test_cancel_during_signups(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(QuestCog)
+        (cog,) = await w.open(AvalonCog)
         await w.run(cog, "new", w.people[100])
         await w.click(cog, 100, "cancel")
         assert cog.table_in_channel(w.channel.id) is None
@@ -417,7 +417,7 @@ def test_non_host_cannot_use_host_controls(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         t = await w.lobby(cog, list(range(100, 107)))
         await w.run(cog, "host skip", w.people[102])
         assert any("Only the game's host" in m.content for m in w.channel.messages if m.ephemeral)
@@ -430,7 +430,7 @@ def test_host_role_config(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        cog, gen = await w.open(SecretGovCog, GeneralCog)
+        cog, gen = await w.open(SecretHitlerCog, GeneralCog)
         admin = w.guild.add_member(500, admin=True)
         role = await w.guild.create_role("Hosts")
         inter = FakeInteraction(w.channel, admin)
@@ -454,7 +454,7 @@ def test_notebook(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        cog, gen = await w.open(QuestCog, GeneralCog)
+        cog, gen = await w.open(AvalonCog, GeneralCog)
         await w.lobby(cog, list(range(100, 105)))
         inter = FakeInteraction(w.channel, w.people[101])
         await gen.notes_edit.callback(gen, inter)
@@ -489,9 +489,9 @@ def test_notes_need_a_choice_when_both_games_share_a_channel(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        gov, quest, gen = await w.open(SecretGovCog, QuestCog, GeneralCog)
-        await w.lobby(gov, list(range(100, 105)))
-        await w.lobby(quest, list(range(100, 105)))
+        sh, av, gen = await w.open(SecretHitlerCog, AvalonCog, GeneralCog)
+        await w.lobby(sh, list(range(100, 105)))
+        await w.lobby(av, list(range(100, 105)))
         inter = FakeInteraction(w.channel, w.people[101])
         await gen.notes_view.callback(gen, inter)
         assert any("Both games are running here" in m.content for m in w.channel.messages if m.ephemeral)
@@ -504,8 +504,8 @@ def test_help_and_learn_pages(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        gov, quest, gen = await w.open(SecretGovCog, QuestCog, GeneralCog)
-        for topic in ("overview", "gov", "quest", "hosting", "other"):
+        sh, av, gen = await w.open(SecretHitlerCog, AvalonCog, GeneralCog)
+        for topic in ("overview", "sh", "avalon", "hosting", "other"):
             embed, view = help_page(w.bot, 1, topic)
             FakeMessage(w.channel, embed=embed, view=view)      # size checks
         embed, _ = help_page(w.bot, 1, command="sh host deadline")
@@ -527,15 +527,15 @@ def test_both_games_same_channel_same_players(tmp_path):
         rng = random.Random(seed)
 
         async def go():
-            gov, quest = await w.open(SecretGovCog, QuestCog)
-            await w.lobby(gov, list(range(100, 107)))
-            await w.lobby(quest, list(range(102, 110)), host=102)
+            sh, av = await w.open(SecretHitlerCog, AvalonCog)
+            await w.lobby(sh, list(range(100, 107)))
+            await w.lobby(av, list(range(102, 110)), host=102)
             for _ in range(600):
-                a = await gov_step(w, gov, rng)
-                b = await quest_step(w, quest, rng)
+                a = await sh_step(w, sh, rng)
+                b = await avalon_step(w, av, rng)
                 if not a and not b:
                     break
-            assert gov.table_in_channel(w.channel.id) is None and quest.table_in_channel(w.channel.id) is None
+            assert sh.table_in_channel(w.channel.id) is None and av.table_in_channel(w.channel.id) is None
             assert not [m for m in w.channel.messages if "belongs to a game that's over" in m.content]
             assert not w.crashes()
             await w.store.close()
@@ -544,20 +544,17 @@ def test_both_games_same_channel_same_players(tmp_path):
 
 
 def test_rules_text_fits():
-    from hrbots.core import load_themes
-    from hrbots.secret_gov import cog as sg
-    from hrbots.quest import cog as qs
-    for t in load_themes("secret_gov").values():
-        assert len(sg.rules_text(t)) <= 2000
-    for t in load_themes("quest").values():
-        assert len(qs.rules_text(t)) <= 2000
+    from hrbots.secret_hitler import cog as shc
+    from hrbots.avalon import cog as av
+    assert len(shc.rules_text(shc.NAMES)) <= 2000
+    assert len(av.rules_text(av.NAMES)) <= 2000
 
 
 def test_private_result_from_a_timed_out_power_reaches_the_president(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         await w.run(cog, "new", w.people[100], timing="deadline")
         for uid in range(101, 109):
             await w.click(cog, uid, "join")
@@ -571,7 +568,7 @@ def test_private_result_from_a_timed_out_power_reaches_the_president(tmp_path):
         assert g.private_log[pres] and g.private_log[pres][0][0] == "investigate"
         assert any(dm and "🔍" in dm for dm in w.people[pres].dms)
         assert any("didn't use their power in time" in m.content for m in w.channel.public)
-        # and /gov info shows it too
+        # and /sh info shows it too
         await w.run(cog, "info", w.people[pres])
         assert any("🔍" in m.content for m in w.channel.messages if m.ephemeral and m.to == pres)
         await w.store.close()
@@ -583,10 +580,10 @@ def test_manual_lock_and_unlock_keep_dead_players_muted(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         t = await w.lobby(cog, list(range(100, 108)))
         g = t.game
-        victim = next(p for p in g.alive if p != g.president and g.roles[p] != "boss")
+        victim = next(p for p in g.alive if p != g.president and g.roles[p] != "hitler")
         await w.run(cog, "host modkill", w.people[100], player=w.people[victim])
         await w.run(cog, "host lock", w.people[100])
         assert all(not w.channel.can_send(w.people[p]) for p in g.alive)
@@ -599,3 +596,64 @@ def test_manual_lock_and_unlock_keep_dead_players_muted(tmp_path):
         await w.store.close()
 
     run(go())
+
+
+# ---------------------------------------------------------------- guides inside the bot
+def test_guides_render_and_navigate(tmp_path):
+    from hrbots import guides
+    w = World(tmp_path)
+
+    async def go():
+        sh, av, gen = await w.open(SecretHitlerCog, AvalonCog, GeneralCog)
+        for which in ("player", "host"):
+            ps = guides.pages(which)
+            assert len(ps) >= 5
+            for i in range(len(ps)):
+                embed, view = guides.page(7, which, i)
+                FakeMessage(w.channel, embed=embed, view=view)       # Discord size limits
+                assert "|---" not in embed.description and "\n## " not in embed.description
+        # every section of the markdown made it in
+        for which, path in guides.FILES.items():
+            headings = [l[3:].strip() for l in path.read_text().splitlines() if l.startswith("## ")]
+            assert [p.heading for p in guides.pages(which) if not p.heading.endswith("(cont.)")][1:] == headings
+        # /guide opens privately, then the menu and buttons move through it
+        user = w.people[101]
+        inter = FakeInteraction(w.channel, user)
+        await gen.guide_cmd.callback(gen, inter, which="host", section="Timing")
+        card = w.channel.messages[-1]
+        assert card.ephemeral and "Timing" in card.embeds[0].title
+        nxt = next(i for i in card.components if i.custom_id.endswith(":next"))
+        click = FakeInteraction(w.channel, user, card)
+        click.data = {"custom_id": nxt.custom_id}
+        await gen.on_interaction(click)
+        assert "Settings" in card.embeds[0].title
+        sel = next(i for i in card.components if i.custom_id.endswith(":sec"))
+        pick = FakeInteraction(w.channel, user, card, values=["0"])
+        pick.data = {"custom_id": sel.custom_id, "values": ["0"]}
+        await gen.on_interaction(pick)
+        assert card.embeds[0].title.startswith("Host guide")
+        # someone else can't drive my card
+        other = FakeInteraction(w.channel, w.people[102], card)
+        other.data = {"custom_id": nxt.custom_id}
+        await gen.on_interaction(other)
+        assert "someone else's guide" in w.channel.messages[-1].content
+        # the guide buttons on /help and /learn open the guide privately
+        for embed, view in (help_page(w.bot, 101), learning.page(101, 0)):
+            btn = next(i for i in view.children if getattr(i, "custom_id", "") and ":player:0:open" in i.custom_id)
+            msg = FakeMessage(w.channel, embed=embed, view=view, ephemeral=True, to=101)
+            w.channel.messages.append(msg)
+            c = FakeInteraction(w.channel, user, msg)
+            c.data = {"custom_id": btn.custom_id}
+            await gen.on_interaction(c)
+            assert w.channel.messages[-1].embeds[0].title.startswith("Player guide")
+        await w.store.close()
+
+    run(go())
+
+
+def test_install_scripts_ship_the_guides():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    for script in ("install.sh", "update.sh"):
+        text = (root / "deploy" / script).read_text()
+        assert '"$SRC"/docs' in text and "themes" not in text

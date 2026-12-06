@@ -1,4 +1,4 @@
-"""Discord front end for the Avalon-style quest game, on top of the shared BaseGameCog."""
+"""Discord front end for The Resistance: Avalon, on top of the shared BaseGameCog."""
 from __future__ import annotations
 
 import re
@@ -12,32 +12,34 @@ from .. import timeparse
 from ..base import NO_MENTIONS, BaseGameCog, Guard
 from ..core import HIDDEN, MAJORITY, GameError, Table, cap, mention, reply_ephemeral
 from . import engine as E
-from .engine import QuestGame, validate_roles
+from .names import NAMES
+from .engine import AvalonGame, validate_roles
 
-TOGGLES = ["oracle", "warden", "mimic", "phantom", "rogue", "seer"]
-UNIQUE_ROLES = {"oracle", "warden", "assassin", "mimic", "phantom", "rogue"}
+TOGGLES = ["merlin", "percival", "morgana", "mordred", "oberon", "lady"]
+UNIQUE_ROLES = {"merlin", "percival", "assassin", "morgana", "mordred", "oberon"}
 
 
-class QuestCog(BaseGameCog):
-    GAME_KEY = "quest"
-    PREFIX = "qs"
+class AvalonCog(BaseGameCog):
+    GAME_KEY = "avalon"
+    PREFIX = "av"
     COMMAND_GROUP = "avalon"
-    DEFAULT_THEME = "avalon"
+    N = NAMES
+    TEAM_NAMES = ("Good (Loyal Servants of Arthur)", "Evil (Minions of Mordred)")
     ICON = "🧭"
-    ENGINE = QuestGame
+    ENGINE = AvalonGame
     HAS_DEATHS = False
     GAME_DESCRIPTION = "Avalon"
 
     def rname(self, table: Table, role: str) -> str:
-        return self.T(table)[role]
+        return self.N[role]
 
     # ================================================================ base hooks
     def init_options(self, table: Table):
-        table.options = {"roles": ["oracle"], "seer": False}
+        table.options = {"roles": ["merlin"], "lady": False}
 
     def specials(self, table: Table) -> list[str]:
-        roles = list(table.options.get("roles", ["oracle"]))
-        if "oracle" in roles:
+        roles = list(table.options.get("roles", ["merlin"]))
+        if "merlin" in roles:
             roles.append("assassin")
         return roles
 
@@ -45,8 +47,8 @@ class QuestCog(BaseGameCog):
         validate_roles(len(table.lobby), self.specials(table))
 
     def make_game(self, table: Table):
-        return QuestGame(table.lobby, specials=self.specials(table),
-                         seer_token=table.options.get("seer", False))
+        return AvalonGame(table.lobby, specials=self.specials(table),
+                         lady_of_the_lake=table.options.get("lady", False))
 
     def step_key(self, g) -> list:
         return [g.phase, len(g.history), g.quest_index]
@@ -55,15 +57,15 @@ class QuestCog(BaseGameCog):
         return MAJORITY if table.game.is_good(uid) else HIDDEN
 
     def team_chat_members(self, table: Table) -> list[int]:
-        # Everyone evil who knows the others; the rogue doesn't, so they're left out.
+        # Everyone evil who knows the others; the oberon doesn't, so they're left out.
         g = table.game
-        return [p for p in g.seats if not g.is_good(p) and g.roles[p] != "rogue"]
+        return [p for p in g.seats if not g.is_good(p) and g.roles[p] != "oberon"]
 
     def team_chat_name(self, table: Table) -> str:
-        return re.sub(r"[^a-z0-9-]+", "-", self.T(table)["evil_team"].lower()) + "-chat"
+        return re.sub(r"[^a-z0-9-]+", "-", self.N["evil_team"].lower()) + "-chat"
 
     def team_label(self, table: Table, team: str) -> str:
-        t = self.T(table)
+        t = self.N
         return t["good_team"] if team == MAJORITY else t["evil_team"]
 
     def waiting_on(self, table: Table) -> list[int]:
@@ -74,16 +76,16 @@ class QuestCog(BaseGameCog):
             return [p for p in g.seats if p not in g.votes]
         if g.phase == E.QUEST:
             return [p for p in g.team if p not in g.cards]
-        if g.phase == E.SEER:
-            return [g.seer_holder]
+        if g.phase == E.LADY:
+            return [g.lady_holder]
         if g.phase == E.ASSASSINATE:
             return [g.assassin()]
         return []
 
     def step_label(self, table: Table) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         return {E.PROPOSE: f"The {t['leader']}'s {t['team']}", E.VOTE: "The vote",
-                E.QUEST: f"{t['Quest']} {g.quest_index + 1}", E.SEER: f"{cap(t['seer'])}",
+                E.QUEST: f"{t['Quest']} {g.quest_index + 1}", E.LADY: f"{cap(t['lady'])}",
                 E.ASSASSINATE: f"{cap(t['assassin'])}'s guess"}.get(g.phase, "This step")
 
     def vote_step_id(self, g) -> str:
@@ -93,13 +95,13 @@ class QuestCog(BaseGameCog):
         return g.phase == E.VOTE
 
     def vote_words(self, table: Table):
-        t = self.T(table)
+        t = self.N
         norm = lambda w: re.sub(r"[^\w\s]", "", w).strip().lower()  # noqa: E731
         return {norm(t["approve"]), "yes"}, {norm(t["reject"]), "no"}
 
     def private_text(self, table: Table, ev) -> str:
-        if ev.kind == "seer_result":
-            t = self.T(table)
+        if ev.kind == "lady_result":
+            t = self.N
             team = t["good_team"] if ev.data["good"] else t["evil_team"]
             return f"🏮 {table.name(ev.data['target'])} is on the **{team}** side."
         return ""
@@ -123,7 +125,7 @@ class QuestCog(BaseGameCog):
         return "  ".join(cells)
 
     def board_embed(self, table: Table, title: Optional[str] = None) -> discord.Embed:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         e = discord.Embed(title=title or t["title"], color=0x2B2D31)
         e.add_field(name=f"{t['Quest']}s (team size, ★ = needs 2 fails)", value=self.quest_row(table), inline=False)
         e.add_field(name=f"Rejected teams this {t['quest']}",
@@ -134,8 +136,8 @@ class QuestCog(BaseGameCog):
             tags = []
             if p == g.leader and g.phase != E.OVER:
                 tags.append("👑 " + t["leader"])
-            if g.seer_enabled and p == g.seer_holder:
-                tags.append("🏮 " + t["seer_short"])
+            if g.lady_enabled and p == g.lady_holder:
+                tags.append("🏮 " + t["lady_short"])
             if p in table.needs_replacement:
                 tags.append("needs a sub")
             seats.append(table.name(p) + (f" — {', '.join(tags)}" if tags else ""))
@@ -147,31 +149,31 @@ class QuestCog(BaseGameCog):
         return e
 
     def role_text(self, table: Table, uid: int) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         role = g.roles[uid]
         team = t["good_team"] if g.is_good(uid) else t["evil_team"]
         lines = [f"## You are **{self.rname(table, role)}**", f"Team: **{team}**", t["role_help"].get(role, "")]
         known = g.knowledge(uid)
-        if role == "oracle":
+        if role == "merlin":
             lines.append(f"**{t['evil_team']} you can see:** " + (", ".join(table.name(p) for p, _ in known) or "none"))
-            if "phantom" in g.specials:
-                lines.append(f"({cap(self.rname(table, 'phantom'))} is hidden from you.)")
-        elif role == "warden":
+            if "mordred" in g.specials:
+                lines.append(f"({cap(self.rname(table, 'mordred'))} is hidden from you.)")
+        elif role == "percival":
             names = " and ".join(table.name(p) for p, _ in known)
-            lines.append(f"**One of these is {self.rname(table, 'oracle')}:** {names}" if len(known) == 2
-                         else f"**{cap(self.rname(table, 'oracle'))} is:** {names}")
-        elif not g.is_good(uid) and role != "rogue":
+            lines.append(f"**One of these is {self.rname(table, 'merlin')}:** {names}" if len(known) == 2
+                         else f"**{cap(self.rname(table, 'merlin'))} is:** {names}")
+        elif not g.is_good(uid) and role != "oberon":
             lines.append(f"**Your fellow {t['evil_team']}:** " + (", ".join(table.name(p) for p, _ in known) or "none"))
-            if "rogue" in g.specials:
-                lines.append(f"({cap(self.rname(table, 'rogue'))} is also on your team, but you don't know who.)")
+            if "oberon" in g.specials:
+                lines.append(f"({cap(self.rname(table, 'oberon'))} is also on your team, but you don't know who.)")
             if "team" in table.channels:
                 lines.append(f"Your team chat: <#{table.channels['team']}>"
-                             + (f" ({self.rname(table, 'rogue')} isn't in it)." if "rogue" in g.specials else "."))
+                             + (f" ({self.rname(table, 'oberon')} isn't in it)." if "oberon" in g.specials else "."))
         lines.append(f"\n_Keep this secret. `/{self.COMMAND_GROUP} role` shows it again._")
         return "\n".join(x for x in lines if x)
 
     def info_text(self, table: Table, uid: int) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         out = []
         for _kind, target, result in g.private_log.get(uid, []):
             team = t["good_team"] if result == "good" else t["evil_team"]
@@ -179,14 +181,14 @@ class QuestCog(BaseGameCog):
         return "\n".join(out) or "You have no private results yet."
 
     def start_text(self, table: Table) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         good, evil = E.TEAM_COUNTS[g.n_players]
         return (f"# {self.ICON} {t['title']} begins!\n{' '.join(mention(p) for p in g.seats)}\n"
                 f"{good} {t['good_team']} and {evil} {t['evil_team']}. "
                 "**Everyone: press the button to see your secret role.**")
 
     def overview_text(self, table: Table) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         return "\n".join(f"• {table.name(p)} — {self.rname(table, g.roles[p])} "
                          f"({t['good_team'] if g.is_good(p) else t['evil_team']})" for p in g.seats)
 
@@ -194,10 +196,10 @@ class QuestCog(BaseGameCog):
         return self.overview_text(table)
 
     def rules_text(self, table: Optional[Table]) -> str:
-        return rules_text(self.T(table) if table else self.themes[self.DEFAULT_THEME])
+        return rules_text(self.N)
 
     def vote_text(self, table: Table) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         waiting = [table.name(p) for p in g.seats if p not in g.votes]
         return (f"🗳️ **Vote on the {t['team']}** for {t['quest']} {g.quest_index + 1}: "
                 f"{', '.join(mention(p) for p in g.team)} (proposed by {table.name(g.leader)})\n"
@@ -206,7 +208,7 @@ class QuestCog(BaseGameCog):
                 + (f"\n{self.deadline_line(table)}" if table.deadline else ""))
 
     def quest_text(self, table: Table) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         waiting = [mention(p) for p in g.team if p not in g.cards]
         return (f"🧭 **{t['Quest']} {g.quest_index + 1} is underway.** {', '.join(mention(p) for p in g.team)}: "
                 f"play your card in secret.\nPlayed {len(g.cards)}/{len(g.team)}."
@@ -215,7 +217,7 @@ class QuestCog(BaseGameCog):
 
     # ================================================================ prompts
     async def post_prompt(self, table: Table):
-        g, t, ui = table.game, self.T(table), self.ui
+        g, t, ui = table.game, self.N, self.ui
         tag = self.tag(g)
         dl = f"\n{self.deadline_line(table)}" if table.deadline else ""
         if g.phase == E.PROPOSE:
@@ -239,19 +241,19 @@ class QuestCog(BaseGameCog):
                 ui.button(table, "Play my card", "card_open", tag, discord.ButtonStyle.primary, "🂠")))
             if msg:
                 table.msgs["quest"] = msg.id
-        elif g.phase == E.SEER:
-            sel = ui.select(table, "seer", [(table.name(p), str(p)) for p in g.seer_targets()],
+        elif g.phase == E.LADY:
+            sel = ui.select(table, "lady", [(table.name(p), str(p)) for p in g.lady_targets()],
                             "Choose a player to examine", arg=tag)
-            await self.post(table, f"🏮 {mention(g.seer_holder)}, you hold {t['seer']}. Examine one player's "
-                                   f"loyalty; {t['seer']} then passes to them.{dl}", view=ui.view(sel))
+            await self.post(table, f"🏮 {mention(g.lady_holder)}, you hold {t['lady']}. Examine one player's "
+                                   f"loyalty; {t['lady']} then passes to them.{dl}", view=ui.view(sel))
         elif g.phase == E.ASSASSINATE:
             sel = ui.select(table, "assassinate", [(table.name(p), str(p)) for p in g.assassin_choices()],
-                            f"Who is {self.rname(table, 'oracle')}?", arg=tag)
+                            f"Who is {self.rname(table, 'merlin')}?", arg=tag)
             await self.post(table,
                             f"# 🎯 The {t['good_team']} completed three {t['quest']}s… but it isn't over.\n"
                             f"{mention(g.assassin())} is **{self.rname(table, 'assassin')}**. The {t['evil_team']} "
                             f"may reveal themselves and talk it over. {cap(self.rname(table, 'assassin'))} then "
-                            f"names who they think is {self.rname(table, 'oracle')}. A hit wins it for the "
+                            f"names who they think is {self.rname(table, 'merlin')}. A hit wins it for the "
                             f"{t['evil_team']}.{dl}", view=ui.view(sel), pin=True)
 
     async def refresh_quest_message(self, table: Table):
@@ -267,7 +269,7 @@ class QuestCog(BaseGameCog):
 
     # ================================================================ narration
     async def narrate(self, table: Table, events: list):
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         lines: list[str] = []
         board_after = pin = False
         for ev in events:
@@ -286,8 +288,8 @@ class QuestCog(BaseGameCog):
                     lines.append(f"⏰ Time is up for the {t['quest']}." + (" Missing cards count as "
                                  f"{t['success']}: " + ", ".join(table.name(p) for p in d["missing"]) + "."
                                  if d["missing"] else ""))
-                elif step == E.SEER:
-                    lines.append(f"⏰ {table.name(d['player'])} didn't use {t['seer']} in time, so the bot chose "
+                elif step == E.LADY:
+                    lines.append(f"⏰ {table.name(d['player'])} didn't use {t['lady']} in time, so the bot chose "
                                  "a player at random.")
                 elif step == E.ASSASSINATE:
                     lines.append(f"⏰ {cap(self.rname(table, 'assassin'))} didn't guess in time, so the bot "
@@ -303,9 +305,9 @@ class QuestCog(BaseGameCog):
                 lines.append(f"{t['Quest']} {d['quest']} ({', '.join(table.name(p) for p in d['team'])}) {outcome} "
                              f"with {d['fails']} {t['fail']} card{'s' if d['fails'] != 1 else ''}.")
                 board_after = pin = True
-            elif k == "seer_used":
+            elif k == "lady_used":
                 lines.append(f"🏮 {table.name(d['holder'])} examined {table.name(d['target'])}. "
-                             f"{cap(t['seer'])} passes to {table.name(d['target'])}.")
+                             f"{cap(t['lady'])} passes to {table.name(d['target'])}.")
             elif k == "assassinated":
                 lines.append(f"🎯 {table.name(d['assassin'])} names {table.name(d['target'])}… "
                              + ("**a hit!**" if d["hit"] else "**a miss!**"))
@@ -318,10 +320,10 @@ class QuestCog(BaseGameCog):
             await self.post(table, embed=self.board_embed(table))
 
     async def post_game_over(self, table: Table, lines: list[str]):
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         reason = {("evil", "quests"): f"three {t['quest']}s failed",
                   ("evil", "rejects"): f"{E.MAX_REJECTS} {t['team']}s were rejected in a row",
-                  ("evil", "assassin"): f"{self.rname(table, 'assassin')} found {self.rname(table, 'oracle')}",
+                  ("evil", "assassin"): f"{self.rname(table, 'assassin')} found {self.rname(table, 'merlin')}",
                   ("good", "quests"): f"three {t['quest']}s succeeded"}[(g.winner, g.win_reason)]
         team = t["good_team"] if g.winner == "good" else t["evil_team"]
         lines.append(f"# 🏆 The {team} win: {reason}!")
@@ -331,7 +333,7 @@ class QuestCog(BaseGameCog):
 
     # ================================================================ buttons
     async def handle_game_component(self, inter, table, act, arg, values):
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         uid = inter.user.id
         tag = self.tag(g)
         step_before = self.step_key(g)
@@ -386,11 +388,11 @@ class QuestCog(BaseGameCog):
             if g.phase == E.QUEST:
                 await self.refresh_quest_message(table)
             return events, step_before
-        if act == "seer":
+        if act == "lady":
             check(arg)
             target = int(values[0])
-            events = g.use_seer(uid, target)
-            good = next(e for e in events if e.kind == "seer_result").data["good"]
+            events = g.use_lady(uid, target)
+            good = next(e for e in events if e.kind == "lady_result").data["good"]
             team = t["good_team"] if good else t["evil_team"]
             await inter.response.send_message(
                 f"🏮 {table.name(target)} is on the **{team}** side.\n_Saved to `/{self.COMMAND_GROUP} info`. "
@@ -406,53 +408,53 @@ class QuestCog(BaseGameCog):
 
     async def apply_events(self, table: Table, events: list, step_before, actor=None):
         for ev in events:
-            if ev.kind == "seer_used":
-                table.options.setdefault("seer_uses", []).append(
+            if ev.kind == "lady_used":
+                table.options.setdefault("lady_uses", []).append(
                     {"holder": ev.data["holder"], "target": ev.data["target"]})
         await super().apply_events(table, events, step_before, actor)
 
     # ================================================================ lobby
     def lobby_setup_text(self, table: Table) -> str:
-        t = self.T(table)
+        t = self.N
         on = table.options.get("roles", [])
         parts = [f"{'✅' if r in on else '⬜'} {self.rname(table, r)}" for r in TOGGLES[:-1]]
-        parts.append(f"{'✅' if table.options.get('seer') else '⬜'} {t['seer']} (inspection token)")
-        if "oracle" in on:
-            parts.append(f"↳ {self.rname(table, 'assassin')} comes with {self.rname(table, 'oracle')}.")
+        parts.append(f"{'✅' if table.options.get('lady') else '⬜'} {t['lady']}")
+        if "merlin" in on:
+            parts.append(f"↳ {self.rname(table, 'assassin')} comes with {self.rname(table, 'merlin')}.")
         return "\n".join(parts)
 
     def lobby_extra_items(self, table: Table) -> list:
-        t = self.T(table)
-        return [self.ui.button(table, f"Toggle {t['seer_short'] if k == 'seer' else self.rname(table, k)}",
+        t = self.N
+        return [self.ui.button(table, f"Toggle {t['lady_short'] if k == 'lady' else self.rname(table, k)}",
                                "toggle", k) for k in TOGGLES]
 
     async def lobby_action(self, inter, table, act, arg) -> bool:
         if act != "toggle":
             return False
         await self.require_host(inter, table)
-        if arg == "seer":
-            table.options["seer"] = not table.options.get("seer", False)
+        if arg == "lady":
+            table.options["lady"] = not table.options.get("lady", False)
         elif arg in TOGGLES:
             roles = table.options.setdefault("roles", [])
             if arg in roles:
                 roles.remove(arg)
-                if arg == "oracle":
-                    roles[:] = [r for r in roles if r not in ("warden", "mimic")]
-                if arg == "warden" and "mimic" in roles:
-                    roles.remove("mimic")
+                if arg == "merlin":
+                    roles[:] = [r for r in roles if r not in ("percival", "morgana")]
+                if arg == "percival" and "morgana" in roles:
+                    roles.remove("morgana")
             else:
                 roles.append(arg)
-                if arg in ("warden", "mimic") and "oracle" not in roles:
-                    roles.append("oracle")
-                if arg == "mimic" and "warden" not in roles:
-                    roles.append("warden")
+                if arg in ("percival", "morgana") and "merlin" not in roles:
+                    roles.append("merlin")
+                if arg == "morgana" and "percival" not in roles:
+                    roles.append("percival")
         await self.save(table)
         await inter.response.edit_message(embed=self.signup_embed(table), view=self.signup_view(table))
         return True
 
     # ================================================================ claims & stats
     def claims_board(self, table: Table, history: bool = False) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         rows = []
         role_claims: dict[str, list[int]] = {}
         for key, c in table.claims.items():
@@ -467,13 +469,13 @@ class QuestCog(BaseGameCog):
             if role in UNIQUE_ROLES and role not in g.specials:
                 line += "  ⚠️ that role isn't in this game"
             rows.append(line)
-        uses = {(u["holder"], u["target"]) for u in table.options.get("seer_uses", [])}
+        uses = {(u["holder"], u["target"]) for u in table.options.get("lady_uses", [])}
         for key, c in table.claims.items():
-            if key.startswith("seer:"):
+            if key.startswith("lady:"):
                 team = t["good_team"] if c["result"] == "good" else t["evil_team"]
                 line = f"🏮 {table.name(c['uid'])} says {table.name(c['target'])} is **{team}**"
                 if (c["uid"], c["target"]) not in uses:
-                    line += f"  ⚠️ no public record of that {t['seer_short']} use"
+                    line += f"  ⚠️ no public record of that {t['lady_short']} use"
                 rows.append(line)
             elif key.startswith("note:"):
                 rows.append(f"📝 {table.name(c['uid'])}: {c['text']}")
@@ -484,7 +486,7 @@ class QuestCog(BaseGameCog):
         return out + "\n_Claims are not checked against the real roles._"
 
     def vote_stats(self, table: Table, full: bool) -> str:
-        g, t = table.game, self.T(table)
+        g, t = table.game, self.N
         rows = []
         for p in g.seats:
             app = rej = app_ok = app_bad = on_failed = led_failed = app_evil = 0
@@ -536,7 +538,7 @@ class QuestCog(BaseGameCog):
         async def history(inter: discord.Interaction):
             async with Guard(inter):
                 table = await cog.table_or_last(inter)
-                t = cog.T(table)
+                t = cog.N
                 rows = []
                 for i, h in enumerate(table.game.history, 1):
                     if h.get("skipped"):
@@ -558,7 +560,7 @@ class QuestCog(BaseGameCog):
         async def votes(inter: discord.Interaction, proposal: Optional[int] = None, history: bool = False):
             async with Guard(inter):
                 table = await cog.table_or_last(inter)
-                t = cog.T(table)
+                t = cog.N
                 hist = table.game.history
                 voted = [(i, h) for i, h in enumerate(hist, 1) if h.get("votes")]
                 if not voted:
@@ -596,7 +598,7 @@ class QuestCog(BaseGameCog):
             table = cog.table_in_channel(inter.channel_id)
             if not table or not table.started:
                 return []
-            t = cog.T(table)
+            t = cog.N
             opts = [("good", t["good_team"]), ("evil", t["evil_team"])]
             opts += [(r, cog.rname(table, r)) for r in table.game.specials]
             return [app_commands.Choice(name=label[:100], value=key) for key, label in opts
@@ -605,15 +607,15 @@ class QuestCog(BaseGameCog):
         @group.command(name="claim", description="Publicly claim a role, an inspection result, or a note")
         @app_commands.describe(role="The role or side you claim", examined="Who you say you examined",
                                result="What you say they are", note="Any other claim")
-        @app_commands.choices(result=[app_commands.Choice(name="Majority side", value="good"),
-                                      app_commands.Choice(name="Hidden side", value="evil")])
+        @app_commands.choices(result=[app_commands.Choice(name="Good", value="good"),
+                                      app_commands.Choice(name="Evil", value="evil")])
         @app_commands.autocomplete(role=role_ac)
         async def claim(inter: discord.Interaction, role: Optional[str] = None,
                         examined: Optional[discord.Member] = None, result: Optional[str] = None,
                         note: Optional[app_commands.Range[str, 1, 300]] = None):
             async with Guard(inter):
                 table = cog.running(inter, need_player=True)
-                t = cog.T(table)
+                t = cog.N
                 uid = inter.user.id
                 said = []
                 async with cog.lock(table):
@@ -626,7 +628,7 @@ class QuestCog(BaseGameCog):
                     if examined or result:
                         if not (examined and result):
                             raise GameError("Give both who you examined and the result.")
-                        table.claims[f"seer:{uid}:{examined.id}"] = {"uid": uid, "target": examined.id, "result": result}
+                        table.claims[f"lady:{uid}:{examined.id}"] = {"uid": uid, "target": examined.id, "result": result}
                         said.append(f"{table.name(examined.id)} is **{t['good_team'] if result == 'good' else t['evil_team']}**")
                     if note:
                         table.claims[f"note:{uid}"] = {"uid": uid, "text": note}
@@ -673,18 +675,18 @@ def rules_text(t: dict) -> str:
 2. Everyone votes {t['approve']} or {t['reject']}. A strict majority sends the {t['team']}. Five rejected {t['team']}s in a row on one {q} hands the {V} the win.
 3. Each {t['team']} member secretly plays {t['success']} or {t['fail']}. {G} must play {t['success']}. One {t['fail']} card ruins the {q}, except the starred 4th {q} in games of 7+, which needs two.
 
-**Winning.** Three failed {q}s and the {V} win. Three successful {q}s and the {G} win, unless {t['assassin']} then correctly names {t['oracle']}.
+**Winning.** Three failed {q}s and the {V} win. Three successful {q}s and the {G} win, unless {t['assassin']} then correctly names {t['merlin']}.
 
 **Special roles (host toggles them in the lobby)**
-• {cap(t['oracle'])}: sees the {V} (not {t['phantom']}). Comes with {t['assassin']} on the other side.
-• {cap(t['warden'])}: sees {t['oracle']} and {t['mimic']} without knowing which is which.
-• {cap(t['mimic'])}: looks like {t['oracle']} to {t['warden']}.
-• {cap(t['phantom'])}: hidden from {t['oracle']}.
-• {cap(t['rogue'])}: a {t['minion']} who doesn't know the others and isn't known by them (and isn't in team chat), but {t['oracle']} sees them.
-• {cap(t['seer'])} (optional token): after {q}s 2, 3 and 4 its holder privately learns one player's side, then hands it to them. Nobody holds it twice.
+• {cap(t['merlin'])}: sees the {V} (not {t['mordred']}). Comes with {t['assassin']} on the other side.
+• {cap(t['percival'])}: sees {t['merlin']} and {t['morgana']} without knowing which is which.
+• {cap(t['morgana'])}: looks like {t['merlin']} to {t['percival']}.
+• {cap(t['mordred'])}: hidden from {t['merlin']}.
+• {cap(t['oberon'])}: a {t['minion']} who doesn't know the others and isn't known by them (and isn't in team chat), but {t['merlin']} sees them.
+• {cap(t['lady'])} (optional token): after {q}s 2, 3 and 4 its holder privately learns one player's side, then hands it to them. Nobody holds it twice.
 
 `/avalon claim` records role claims; `/avalon claims` flags counterclaims."""
 
 
 async def setup(bot):
-    await bot.add_cog(QuestCog(bot))
+    await bot.add_cog(AvalonCog(bot))

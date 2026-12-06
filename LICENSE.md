@@ -7,14 +7,13 @@ This repository has two licenses because its two games have different origins.
 These paths adapt the rules of *Secret Hitler*, which its creators released under the
 Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International license:
 
-- `hrbots/secret_gov/`
-- `themes/secret_gov/`
-- `tests/test_secret_gov.py`
+- `hrbots/secret_hitler/`
+- `tests/test_secret_hitler_engine.py` and `tests/test_secret_hitler_flow.py`
 
 They are licensed under **CC BY-NC-SA 4.0**: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
 
 What that means in practice:
-- **Attribution.** Keep the credit in `NOTICE.md` and in the `/gov rules` text.
+- **Attribution.** Keep the credit in `NOTICE.md` and in the `/sh rules` text.
 - **NonCommercial.** No paid tiers, paywalled features, ads or sponsorships for this bot.
 - **ShareAlike.** If you share changed versions of these files, they must stay under CC BY-NC-SA 4.0.
 - **No trademark rights.** The license covers copyright only (section 2(b)(2)). It does not let
@@ -22,7 +21,7 @@ What that means in practice:
 
 ## 2. Everything else: MIT
 
-All other files, including the Avalon game (`hrbots/quest/`, `themes/quest/`), the
+All other files, including the Avalon game (`hrbots/avalon/`), the
 shared bot code (everything else under `hrbots/`, some of it adapted from The Modfather by the
 same author), docs, tests and deploy files:
 

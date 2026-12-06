@@ -1,5 +1,5 @@
 """Run the bot:  python -m hrbots            (both games, the normal setup)
-               python -m hrbots secret_gov | quest   (just one game)
+               python -m hrbots secret_hitler | avalon   (just one game)
 
 Settings come from environment variables or a .env file; see .env.example.
 """
@@ -13,8 +13,8 @@ from . import config
 from .store import Store
 
 GAMES = {
-    "secret_gov": "hrbots.secret_gov.cog",
-    "quest": "hrbots.quest.cog",
+    "secret_hitler": "hrbots.secret_hitler.cog",
+    "avalon": "hrbots.avalon.cog",
 }
 
 

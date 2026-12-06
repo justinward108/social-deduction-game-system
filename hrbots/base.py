@@ -25,7 +25,7 @@ from discord.ext import commands
 
 from . import config, timeparse
 from .core import (DEFAULT_SETTINGS, HIDDEN, MAJORITY, MAX_PLAYERS, MIN_PLAYERS, SETTING_HELP,
-                   Components, GameError, Table, chunks, load_themes, make_dynamic_items, mention,
+                   Components, GameError, Table, chunks, make_dynamic_items, mention,
                    reply_ephemeral)
 
 log = logging.getLogger("hrbots")
@@ -65,10 +65,11 @@ class Guard:
 
 class BaseGameCog(commands.Cog):
     # ---- set by each game
-    GAME_KEY = ""          # storage / theme folder name
+    GAME_KEY = ""          # storage key
     PREFIX = ""            # button custom_id prefix
     COMMAND_GROUP = ""     # slash command group
-    DEFAULT_THEME = ""
+    N: dict = {}           # every word players see (each game's names.py)
+    TEAM_NAMES = ("", "")  # labels for the majority and hidden teams in host menus
     ICON = "🎲"
     ENGINE = None          # engine class with to_dict / from_dict / timeout
     HAS_DEATHS = False     # players can be eliminated (dead chat, muting)
@@ -76,7 +77,6 @@ class BaseGameCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.themes = load_themes(self.GAME_KEY)
         self.ui = Components(self.PREFIX)
         self.tables: dict[str, Table] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -134,8 +134,6 @@ class BaseGameCog(commands.Cog):
             raise GameError("You're not playing in this game.")
         return t
 
-    def T(self, table: Table) -> dict:
-        return self.themes.get(table.theme) or self.themes[self.DEFAULT_THEME]
 
     # ================================================================ permissions
     async def cfg(self, guild_id: int) -> dict:
@@ -250,7 +248,7 @@ class BaseGameCog(commands.Cog):
         """Durable copy of private information: DM (if enabled) and the player's room."""
         delivered = False
         if table.setting("dm_private"):
-            delivered = await self.dm(uid, f"**{self.T(table)['title']}** (<#{table.channel_id}>)\n{text}")
+            delivered = await self.dm(uid, f"**{self.N['title']}** (<#{table.channel_id}>)\n{text}")
         room = self.channel(table, f"player:{uid}")
         if room:
             try:
@@ -523,7 +521,7 @@ class BaseGameCog(commands.Cog):
 
     # ================================================================ signups
     def signup_embed(self, table: Table) -> discord.Embed:
-        t = self.T(table)
+        t = self.N
         closed = table.started or not table.active
         title = f"{self.ICON} {t['title']} — " + ("signups closed" if closed else "signups")
         e = discord.Embed(title=title, description=t["blurb"], color=0x5865F2)
@@ -548,7 +546,6 @@ class BaseGameCog(commands.Cog):
         setup = self.lobby_setup_text(table)
         if setup:
             extras.append(setup)
-        extras.append(f"Theme: `{table.theme}`")
         e.add_field(name="Setup", value="\n".join(extras)[:1024], inline=False)
         hosts = ", ".join(table.name(u) for u in sorted(table.host_ids()))
         e.set_footer(text=f"Host: {hosts} · {MIN_PLAYERS}-{cap_} players")
@@ -818,7 +815,7 @@ class BaseGameCog(commands.Cog):
         if gd is None:
             return ["I couldn't find this server, so no game channels were made."]
         problems = []
-        t = self.T(table)
+        t = self.N
         short = re.sub(r"\s+", " ", t["title"])[:40]
         try:
             players = await gd.create_role(name=f"{short} · Players", mentionable=True,
@@ -989,8 +986,8 @@ class BaseGameCog(commands.Cog):
             raise GameError("Remove that person's assistant access first.")
         seat_team = self.team_of_seat(table, old)
         if seat_team == MAJORITY and HIDDEN in table.team_history.get(new, []):
-            raise GameError("That person has already played on the hidden team in this game, so they "
-                            "can't take a majority-team seat.")
+            raise GameError(f"That person has already played for the {self.TEAM_NAMES[1]} in this game, so "
+                            f"they can't take a seat on the {self.TEAM_NAMES[0]}.")
         g.replace_player(old, new)
         table.names[new] = new_member.display_name
         table.team_history.setdefault(new, []).append(seat_team)
@@ -1043,31 +1040,22 @@ class BaseGameCog(commands.Cog):
         sub = app_commands.Group(name="sub", description="Substitute list", parent=group)
 
         # ---------------------------------------------------------------- lobby
-        async def theme_ac(inter: discord.Interaction, current: str):
-            return [app_commands.Choice(name=f"{k} — {v['title']}"[:100], value=k)
-                    for k, v in cog.themes.items() if current.lower() in k.lower()][:25]
-
         @group.command(name="new", description="Open signups in this channel")
-        @app_commands.describe(theme="Name set to use", timing="Live play, or a deadline on every step",
+        @app_commands.describe(timing="Live play, or a deadline on every step",
                                step_hours="Hours per step when using deadlines (default 24)",
                                players="Maximum players (5-10, default 10)")
         @app_commands.choices(timing=[app_commands.Choice(name="Live (no deadlines)", value="live"),
                                       app_commands.Choice(name="Deadlines on every step", value="deadline")])
-        @app_commands.autocomplete(theme=theme_ac)
-        async def new(inter: discord.Interaction, theme: Optional[str] = None,
-                      timing: Optional[str] = None, step_hours: Optional[float] = None,
+        async def new(inter: discord.Interaction, timing: Optional[str] = None, step_hours: Optional[float] = None,
                       players: Optional[app_commands.Range[int, 5, 10]] = None):
             async with Guard(inter):
                 if not await cog.can_host(inter.user):
                     raise GameError("You need the server's host or admin role to open games.")
-                theme = theme or cog.DEFAULT_THEME
-                if theme not in cog.themes:
-                    raise GameError(f"Unknown theme `{theme}`.")
                 if cog.table_in_channel(inter.channel_id):
                     raise GameError("There's already a game of this kind in this channel. "
                                     f"Use `/{G} host signups` to bring back its post.")
                 table = Table(kind=cog.GAME_KEY, guild_id=inter.guild_id, channel_id=inter.channel_id,
-                              host_id=inter.user.id, theme=theme)
+                              host_id=inter.user.id)
                 table.names[inter.user.id] = inter.user.display_name
                 table.lobby.append(inter.user.id)
                 if timing:
@@ -1461,8 +1449,8 @@ class BaseGameCog(commands.Cog):
                 await inter.followup.send("Cancelled.", ephemeral=True)
 
         @host.command(name="end", description="End the game now and reveal roles, optionally naming a winner")
-        @app_commands.choices(winner=[app_commands.Choice(name="Majority team", value=MAJORITY),
-                                      app_commands.Choice(name="Hidden team", value=HIDDEN),
+        @app_commands.choices(winner=[app_commands.Choice(name=cog.TEAM_NAMES[0], value=MAJORITY),
+                                      app_commands.Choice(name=cog.TEAM_NAMES[1], value=HIDDEN),
                                       app_commands.Choice(name="No winner", value="none")])
         async def h_end(inter: discord.Interaction, winner: str = "none"):
             async with Guard(inter):
@@ -1563,7 +1551,7 @@ class BaseGameCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, msg: discord.Message):
-        """Typed votes: the theme's yes/no words (optionally after 'vote:') during a vote."""
+        """Typed votes: the game's yes/no words (optionally after 'vote:') during a vote."""
         if not config.TEXT_VOTES or msg.author.bot or msg.guild is None:
             return
         table = self.table_in_channel(msg.channel.id)

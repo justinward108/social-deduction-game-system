@@ -1,12 +1,15 @@
-"""Rules engine for an Avalon-style quest game (5-10 players).
+"""Rules engine for The Resistance: Avalon (5-10 players).
 
-Pure Python, no Discord code. Only game mechanics are implemented here; every
-name a player sees comes from a theme file. Internal role keys are neutral:
+Pure Python, no Discord code. The Discord layer calls the action methods and renders
+the Event objects they return. Role keys:
 
-  good team:  "loyal" (plain), "oracle" (knows evil), "warden" (sees oracle + mimic)
-  evil team:  "minion" (plain), "assassin" (final guess), "mimic" (looks like the
-              oracle to the warden), "phantom" (hidden from the oracle),
-              "rogue" (unknown to and unaware of the other evil players)
+  good:  "servant" (Loyal Servant of Arthur), "merlin" (knows evil),
+         "percival" (sees Merlin and Morgana without knowing which is which)
+  evil:  "minion" (Minion of Mordred), "assassin" (names Merlin at the end),
+         "morgana" (looks like Merlin to Percival), "mordred" (hidden from Merlin),
+         "oberon" (doesn't know the other evil players and they don't know him)
+
+The optional Lady of the Lake is "lady".
 """
 from __future__ import annotations
 
@@ -25,9 +28,9 @@ class Event:
     private_to: Optional[int] = None
 
 
-GOOD_ROLES = {"loyal", "oracle", "warden"}
-EVIL_ROLES = {"minion", "assassin", "mimic", "phantom", "rogue"}
-SPECIAL_ROLES = ["oracle", "warden", "assassin", "mimic", "phantom", "rogue"]
+GOOD_ROLES = {"servant", "merlin", "percival"}
+EVIL_ROLES = {"minion", "assassin", "morgana", "mordred", "oberon"}
+SPECIAL_ROLES = ["merlin", "percival", "assassin", "morgana", "mordred", "oberon"]
 
 TEAM_COUNTS = {5: (3, 2), 6: (4, 2), 7: (4, 3), 8: (5, 3), 9: (6, 3), 10: (6, 4)}
 QUEST_SIZES = {
@@ -39,12 +42,12 @@ QUEST_SIZES = {
     10: [3, 4, 4, 5, 5],
 }
 MAX_REJECTS = 5          # the fifth rejected team in a row on one quest loses for good
-SEER_AFTER_QUESTS = (2, 3, 4)
+LADY_AFTER_QUESTS = (2, 3, 4)
 
 PROPOSE = "propose"
 VOTE = "vote"
 QUEST = "quest"
-SEER = "seer"
+LADY = "lady"
 ASSASSINATE = "assassinate"
 OVER = "over"
 
@@ -62,14 +65,14 @@ def validate_roles(n_players: int, specials: list[str]) -> list[str]:
     for r in specials:
         if r not in SPECIAL_ROLES:
             raise GameError(f"Unknown role: {r}")
-    if "oracle" in specials and "assassin" not in specials:
+    if "merlin" in specials and "assassin" not in specials:
         specials.append("assassin")
-    if "warden" in specials and "oracle" not in specials:
-        raise GameError("The warden role needs the oracle in the game.")
-    if "mimic" in specials and "warden" not in specials:
-        raise GameError("The mimic role only matters with the warden in the game.")
-    if "assassin" in specials and "oracle" not in specials:
-        raise GameError("The assassin role needs the oracle in the game.")
+    if "percival" in specials and "merlin" not in specials:
+        raise GameError("The percival role needs the merlin in the game.")
+    if "morgana" in specials and "percival" not in specials:
+        raise GameError("The morgana role only matters with the percival in the game.")
+    if "assassin" in specials and "merlin" not in specials:
+        raise GameError("The assassin role needs the merlin in the game.")
     n_good, n_evil = TEAM_COUNTS[n_players]
     good = [r for r in specials if r in GOOD_ROLES]
     evil = [r for r in specials if r in EVIL_ROLES]
@@ -80,13 +83,13 @@ def validate_roles(n_players: int, specials: list[str]) -> list[str]:
     return specials
 
 
-class QuestGame:
+class AvalonGame:
     def __init__(self, player_ids: list[int], specials: list[str] | None = None,
-                 seer_token: bool = False, rng: Optional[random.Random] = None):
+                 lady_of_the_lake: bool = False, rng: Optional[random.Random] = None):
         n = len(player_ids)
         if len(set(player_ids)) != n:
             raise GameError("Duplicate players.")
-        specials = validate_roles(n, ["oracle"] if specials is None else specials)
+        specials = validate_roles(n, ["merlin"] if specials is None else specials)
         self.rng = rng or random.Random()
         self.specials = specials
 
@@ -95,7 +98,7 @@ class QuestGame:
         n_good, n_evil = TEAM_COUNTS[n]
         good = [r for r in specials if r in GOOD_ROLES]
         evil = [r for r in specials if r in EVIL_ROLES]
-        roles = (good + ["loyal"] * (n_good - len(good))
+        roles = (good + ["servant"] * (n_good - len(good))
                  + evil + ["minion"] * (n_evil - len(evil)))
         self.rng.shuffle(roles)
         self.roles: dict[int, str] = dict(zip(self.seats, roles))
@@ -115,12 +118,12 @@ class QuestGame:
         self.history: list[dict] = []
         self.private_log: dict[int, list] = {p: [] for p in self.seats}
 
-        self.seer_enabled = seer_token
-        self.seer_holder: Optional[int] = None
-        self.seer_past: set[int] = set()
-        if seer_token:
-            self.seer_holder = self.seats[(self.leader_idx - 1) % n]
-            self.seer_past.add(self.seer_holder)
+        self.lady_enabled = lady_of_the_lake
+        self.lady_holder: Optional[int] = None
+        self.lady_past: set[int] = set()
+        if lady_of_the_lake:
+            self.lady_holder = self.seats[(self.leader_idx - 1) % n]
+            self.lady_past.add(self.lady_holder)
 
     # ------------------------------------------------------------------ info
     @property
@@ -149,26 +152,26 @@ class QuestGame:
     def knowledge(self, pid: int) -> list[tuple[int, str]]:
         """What a player learns at the start: [(player, label)].
 
-        Labels: "evil" (known evil), "oracle_or_mimic" (warden's view).
+        Labels: "evil" (known evil), "merlin_or_morgana" (Percival's view).
         """
         role = self.roles[pid]
         out: list[tuple[int, str]] = []
-        if role == "oracle":
+        if role == "merlin":
             out = [(p, "evil") for p, r in self.roles.items()
-                   if r in EVIL_ROLES and r != "phantom"]
-        elif role == "warden":
-            out = [(p, "oracle_or_mimic") for p, r in self.roles.items()
-                   if r in ("oracle", "mimic")]
-        elif role in EVIL_ROLES and role != "rogue":
+                   if r in EVIL_ROLES and r != "mordred"]
+        elif role == "percival":
+            out = [(p, "merlin_or_morgana") for p, r in self.roles.items()
+                   if r in ("merlin", "morgana")]
+        elif role in EVIL_ROLES and role != "oberon":
             out = [(p, "evil") for p, r in self.roles.items()
-                   if r in EVIL_ROLES and r != "rogue" and p != pid]
+                   if r in EVIL_ROLES and r != "oberon" and p != pid]
         out.sort(key=lambda t: self.seats.index(t[0]))  # seat order leaks nothing
         return out
 
-    def seer_targets(self) -> list[int]:
-        if self.phase != SEER:
+    def lady_targets(self) -> list[int]:
+        if self.phase != LADY:
             return []
-        return [p for p in self.seats if p not in self.seer_past]
+        return [p for p in self.seats if p not in self.lady_past]
 
     # --------------------------------------------------------------- helpers
     def _require(self, phase: str, actor: Optional[int], expected: Optional[int]):
@@ -285,23 +288,23 @@ class QuestGame:
                 self._end("good", "quests", events)
             return events
         self.quest_index += 1
-        if self.seer_enabled and (q + 1) in SEER_AFTER_QUESTS:
-            self.phase = SEER
-            events.append(Event("seer", {"holder": self.seer_holder}))
+        if self.lady_enabled and (q + 1) in LADY_AFTER_QUESTS:
+            self.phase = LADY
+            events.append(Event("lady", {"holder": self.lady_holder}))
             return events
         self._next_proposal(events)
         return events
 
-    def use_seer(self, actor: int, target: int) -> list[Event]:
-        self._require(SEER, actor, self.seer_holder)
-        if target not in self.seer_targets():
+    def use_lady(self, actor: int, target: int) -> list[Event]:
+        self._require(LADY, actor, self.lady_holder)
+        if target not in self.lady_targets():
             raise GameError("You can't examine that player.")
         good = self.is_good(target)
-        self.private_log[actor].append(("seer", target, "good" if good else "evil"))
-        events = [Event("seer_result", {"target": target, "good": good}, private_to=actor),
-                  Event("seer_used", {"holder": actor, "target": target})]
-        self.seer_holder = target
-        self.seer_past.add(target)
+        self.private_log[actor].append(("lady", target, "good" if good else "evil"))
+        events = [Event("lady_result", {"target": target, "good": good}, private_to=actor),
+                  Event("lady_used", {"holder": actor, "target": target})]
+        self.lady_holder = target
+        self.lady_past.add(target)
         self._next_proposal(events)
         return events
 
@@ -311,8 +314,8 @@ class QuestGame:
             raise GameError("Pick a player who isn't on your known evil team.")
         self.assassin_target = target
         events: list[Event] = [Event("assassinated", {"assassin": actor, "target": target,
-                                                      "hit": self.roles[target] == "oracle"})]
-        if self.roles[target] == "oracle":
+                                                      "hit": self.roles[target] == "merlin"})]
+        if self.roles[target] == "merlin":
             self._end("evil", "assassin", events)
         else:
             self._end("good", "quests", events)
@@ -333,7 +336,7 @@ class QuestGame:
         propose     -> leadership passes and it counts as a rejected team
         vote        -> anyone who hasn't voted counts as a reject
         quest       -> missing cards count as success
-        seer token  -> a random eligible player is examined
+        lady token  -> a random eligible player is examined
         assassinate -> a random eligible player is named
         """
         if self.phase == OVER:
@@ -361,9 +364,9 @@ class QuestGame:
             for p in missing:
                 self.cards[p] = True
             events += self._resolve_quest()
-        elif self.phase == SEER:
-            events.append(Event("timeout", {"step": SEER, "player": self.seer_holder}))
-            events += self.use_seer(self.seer_holder, self.rng.choice(self.seer_targets()))
+        elif self.phase == LADY:
+            events.append(Event("timeout", {"step": LADY, "player": self.lady_holder}))
+            events += self.use_lady(self.lady_holder, self.rng.choice(self.lady_targets()))
         elif self.phase == ASSASSINATE:
             events.append(Event("timeout", {"step": ASSASSINATE, "player": self.assassin()}))
             events += self.assassinate(self.assassin(), self.rng.choice(self.assassin_choices()))
@@ -378,12 +381,12 @@ class QuestGame:
             "team": self.team, "votes": self.votes, "cards": self.cards, "phase": self.phase,
             "winner": self.winner, "win_reason": self.win_reason,
             "assassin_target": self.assassin_target, "history": self.history,
-            "private_log": self.private_log, "seer_enabled": self.seer_enabled,
-            "seer_holder": self.seer_holder, "seer_past": sorted(self.seer_past),
+            "private_log": self.private_log, "lady_enabled": self.lady_enabled,
+            "lady_holder": self.lady_holder, "lady_past": sorted(self.lady_past),
         }
 
     @classmethod
-    def from_dict(cls, d: dict) -> "QuestGame":
+    def from_dict(cls, d: dict) -> "AvalonGame":
         g = cls.__new__(cls)
         g.rng = rng_load(d["rng"])
         g.specials = list(d["specials"])
@@ -406,9 +409,9 @@ class QuestGame:
             g.history.append(h)
         g.private_log = {int(k): [(e[0], int(e[1]), e[2]) for e in v]
                          for k, v in d["private_log"].items()}
-        g.seer_enabled = d["seer_enabled"]
-        g.seer_holder = opt_int(d["seer_holder"])
-        g.seer_past = {int(x) for x in d["seer_past"]}
+        g.lady_enabled = d["lady_enabled"]
+        g.lady_holder = opt_int(d["lady_holder"])
+        g.lady_past = {int(x) for x in d["lady_past"]}
         return g
 
     # ---------------------------------------------------------- moderation
@@ -427,8 +430,8 @@ class QuestGame:
         self.votes = {swap(p): v for p, v in self.votes.items()}
         self.cards = {swap(p): v for p, v in self.cards.items()}
         self.team = [swap(p) for p in self.team]
-        self.seer_holder = swap(self.seer_holder)
-        self.seer_past = {swap(p) for p in self.seer_past}
+        self.lady_holder = swap(self.lady_holder)
+        self.lady_past = {swap(p) for p in self.lady_past}
         for log in self.private_log.values():
             for i, entry in enumerate(log):
                 log[i] = (entry[0], swap(entry[1]), entry[2])

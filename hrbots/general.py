@@ -13,15 +13,16 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from . import config, learning, timeparse
+from . import config, guides, learning, timeparse
 from .base import BaseGameCog, Guard
 from .core import GameError, chunks, reply_ephemeral
 from .store import NOTE_LIMIT
 
 log = logging.getLogger("hrbots")
 
+GAME_TITLES = {"secret_hitler": "Secret Hitler", "avalon": "Avalon"}
 TOPICS = {"overview": "Getting started", "sh": "/sh — Secret Hitler", "avalon": "/avalon — Avalon",
-          "hosting": "Hosting and host controls", "other": "Notes, lessons and settings"}
+          "hosting": "Hosting and host controls", "other": "Guides, notes, lessons and settings"}
 
 
 def all_commands(bot) -> list[app_commands.Command]:
@@ -65,7 +66,8 @@ def help_page(bot, owner: int, topic: str = "overview", command: Optional[str] =
         embed.description = (
             "**Two games, one bot.** `/sh` is Secret Hitler; `/avalon` is The Resistance: Avalon. "
             "Both can run at once, even in the same channel.\n\n"
-            "**New?** `/learn` has short private lessons with practice questions.\n"
+            "**New?** `/learn` has short private lessons with practice questions, and `/guide` has the full "
+            "player and host guides.\n"
             "**Playing?** Press **See my role** when the game starts (or use `/sh role` / `/avalon role`), "
             "then follow the bot's pings. `info` shows your private results; `board` shows the state of play.\n"
             "**Hosting?** `/sh new` or `/avalon new` opens signups; press **Start** when everyone's in.\n\n"
@@ -88,8 +90,8 @@ def help_page(bot, owner: int, topic: str = "overview", command: Optional[str] =
     view.add_item(discord.ui.Select(placeholder="Choose a help topic", custom_id=f"help:{owner}",
                                     options=[discord.SelectOption(label=label, value=key, default=not command and key == topic)
                                              for key, label in TOPICS.items()]))
-    view.add_item(discord.ui.Button(label="Player guide", url=config.PLAYER_GUIDE))
-    view.add_item(discord.ui.Button(label="Host guide", url=config.HOST_GUIDE))
+    view.add_item(guides.open_button(owner, "player"))
+    view.add_item(guides.open_button(owner, "host"))
     return embed, view
 
 
@@ -126,6 +128,11 @@ class NotesModal(discord.ui.Modal, title="Private game notes"):
 class GeneralCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        for which in guides.FILES:      # fail loudly at startup if the docs weren't installed
+            try:
+                guides.pages(which)
+            except OSError:
+                log.error("Guide file missing: %s (copy the docs folder next to hrbots/)", guides.FILES[which])
 
     def game_cogs(self) -> list[BaseGameCog]:
         return [c for c in self.bot.cogs.values() if isinstance(c, BaseGameCog)]
@@ -156,6 +163,8 @@ class GeneralCog(commands.Cog):
         cid = (inter.data or {}).get("custom_id", "")
         if cid.startswith("learn:"):
             await learning.handle(inter, cid)
+        elif cid.startswith("guide:"):
+            await guides.handle(inter, cid)
         elif cid.startswith("help:"):
             try:
                 owner = int(cid.split(":")[1])
@@ -167,6 +176,26 @@ class GeneralCog(commands.Cog):
                 await inter.response.edit_message(embed=embed, view=view)
             except (ValueError, IndexError, KeyError, TypeError):
                 await inter.response.send_message("Run `/help` again.", ephemeral=True)
+
+    async def section_ac(self, inter: discord.Interaction, current: str):
+        which = getattr(inter.namespace, "which", None) or "player"
+        if which not in guides.FILES:
+            return []
+        seen, out = set(), []
+        for p in guides.pages(which):
+            name = p.heading.removesuffix(" (cont.)")
+            if name not in seen and current.lower() in name.lower():
+                seen.add(name)
+                out.append(app_commands.Choice(name=name[:100], value=name[:100]))
+        return out[:25]
+
+    @app_commands.command(name="guide", description="Read the player or host guide (only you can see it)")
+    @app_commands.choices(which=[app_commands.Choice(name="Player guide", value="player"),
+                                 app_commands.Choice(name="Host guide", value="host")])
+    @app_commands.autocomplete(section=section_ac)
+    async def guide_cmd(self, inter: discord.Interaction, which: str = "player", section: Optional[str] = None):
+        embed, view = guides.page(inter.user.id, which, guides.find_section(which, section))
+        await inter.response.send_message(embed=embed, view=view, ephemeral=True)
 
     # ---------------------------------------------------------------- notes
     notes = app_commands.Group(name="notes", description="Your private, persistent game notebook", guild_only=True)
@@ -188,7 +217,7 @@ class GeneralCog(commands.Cog):
         if data and (uid in data.get("ever_played", []) or uid in data.get("lobby", [])
                      or uid == data.get("host_id") or uid in data.get("cohosts", [])):
             note = await store.get_note(gid, data["id"], uid)
-            title = f"{data['kind']} · {data['theme']}"
+            title = GAME_TITLES.get(data["kind"], data["kind"])
             return note or {"game_id": data["id"], "game_name": title, "text": "", "revision": 0}
         note = await store.get_note(gid, game, uid) if game else await store.latest_note(gid, uid)
         if note:
@@ -200,7 +229,7 @@ class GeneralCog(commands.Cog):
         out = []
         for d in games:
             when = "running" if d.get("active") else "finished"
-            label = f"{d['kind']} · {d['theme']} · {when} · {d['id']}"
+            label = f"{GAME_TITLES.get(d['kind'], d['kind'])} · {when} · {d['id']}"
             if current.lower() in label.lower():
                 out.append(app_commands.Choice(name=label[:100], value=d["id"]))
         return out[:25]

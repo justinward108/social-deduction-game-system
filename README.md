@@ -10,6 +10,7 @@ artwork: everything is text, emoji and embeds. All rules text is written fresh, 
 rulebooks.
 
 **Hosting? Read the [host guide](docs/HOST_GUIDE.md).** **Playing? Read the [player guide](docs/PLAYER_GUIDE.md).**
+Both guides are also built into the bot: `/guide` shows them privately in Discord, page by page.
 
 ## Features
 
@@ -48,13 +49,13 @@ rulebooks.
 - **Claims**: Secret Hitler card claims per government with impossible combinations flagged, inspection and
   peek claims checked against the public record; Avalon role claims with counterclaims flagged
 - **Host announcements**, manual channel lock/unlock, cancel, end (with or without naming a winner), modkill (`/sh`)
-- `/help` command browser, `/learn` lessons with practice questions, the 4,000-character `/notes`
+- `/guide` (the player and host guides, inside Discord), `/help` command browser, `/learn` lessons with
+  practice questions, the 4,000-character `/notes`
   notebook (kept after the game; stale edits are never saved over newer ones), `/config` for the
   admin role, host role and server timezone
 - **Saved in SQLite** after every action; games, deadlines and buttons resume after a restart
 
-Not brought over because they don't fit these games: the web dashboard and AI theme drafts (themes
-are JSON files for now), role editing, custom night actions, death-reveal options, resurrection,
+Not brought over because they don't fit these games: the web dashboard and AI theme drafts, role editing, custom night actions, death-reveal options, resurrection,
 revives, and modkill in `/avalon` (its team sizes are fixed, so replace the player instead).
 
 ## Setting up
@@ -94,17 +95,14 @@ Slash commands registered globally can take up to an hour to appear the first ti
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env                  # set DISCORD_TOKEN, and DB_PATH=hrbots.db
-python -m hrbots                      # both games (or: secret_gov | quest for just one)
+python -m hrbots                      # both games (or: secret_hitler | avalon for just one)
 python -m pytest -q
 ```
 
-## Themes
+## Changing the wording
 
-The defaults are the real games (`secret_hitler`, `avalon`). Two alternative name sets are included
-if you ever want a reskin: `council` (Reformists, Usurpers, the Tyrant) and `expedition` (Explorers,
-Saboteurs, the Cartographer). Themes are JSON files in `themes/secret_gov/` and `themes/quest/`; copy
-one, change the words, restart the bot, and pick it with `/sh new theme:`. Every key in the existing
-files must be present.
+Every word players see is in one file per game: `hrbots/secret_hitler/names.py` and
+`hrbots/avalon/names.py`. Edit it and restart the bot.
 
 ## Licensing (short version; not legal advice)
 
@@ -115,7 +113,7 @@ This is a private, non-commercial bot for a private server.
   stay under the same license.
 - **Avalon** has no open license. The bot uses its names and implements its mechanics; it doesn't
   copy its rulebook text or art. That's a reasonable footing for a private server. If the bot ever
-  goes public, switch `/avalon` to the `expedition` theme and rename the command first.
+  goes public, rename Avalon's words in `hrbots/avalon/names.py` and the command first.
 - No art, logos or card layouts from either game are used anywhere.
 
 ## Tests

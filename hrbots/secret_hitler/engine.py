@@ -1,13 +1,11 @@
-"""Rules engine for a Secret Hitler-style game (5-10 players).
+"""Rules engine for Secret Hitler (5-10 players).
 
 Pure Python, no Discord code. The Discord layer calls the action methods and
-renders the Event objects they return. All names here are neutral keys; the
-words players see come from a theme file.
+renders the Event objects they return.
 
-Keys used:
-  parties:  "blue" (the majority team)  /  "red" (the hidden team)
-  roles:    "blue", "red", "boss" (the red team's secret leader)
-  policies: "blue" / "red"
+  parties:  "liberal" / "fascist"
+  roles:    "liberal", "fascist", "hitler"
+  policies: "liberal" / "fascist"
 """
 from __future__ import annotations
 
@@ -41,21 +39,21 @@ PEEK = "peek"
 SPECIAL = "special_election"
 KILL = "kill"
 
-# Role counts by player count: (blue, red-not-boss); boss is always 1
+# Role counts by player count: (liberal, fascist-not-hitler); hitler is always 1
 ROLE_COUNTS = {5: (3, 1), 6: (4, 1), 7: (4, 2), 8: (5, 2), 9: (5, 3), 10: (6, 3)}
 
-# Power granted after the Nth red policy (index 0 = first red policy)
+# Power granted after the Nth fascist policy (index 0 = first fascist policy)
 _POWERS_5_6 = [None, None, PEEK, KILL, KILL]
 _POWERS_7_8 = [None, INVESTIGATE, SPECIAL, KILL, KILL]
 _POWERS_9_10 = [INVESTIGATE, INVESTIGATE, SPECIAL, KILL, KILL]
 
-BLUE_TO_WIN = 5
-RED_TO_WIN = 6
-VETO_UNLOCK = 5          # red policies needed before veto is available
-BOSS_DANGER = 3          # red policies after which electing the boss chancellor ends the game
+LIBERAL_TO_WIN = 5
+FASCIST_TO_WIN = 6
+VETO_UNLOCK = 5          # fascist policies needed before veto is available
+HITLER_DANGER = 3          # fascist policies after which electing the hitler chancellor ends the game
 CHAOS_AT = 3             # failed elections in a row before the top policy is forced
-DECK_BLUE = 6
-DECK_RED = 11
+DECK_LIBERAL = 6
+DECK_FASCIST = 11
 
 
 def power_table(n_players: int) -> list:
@@ -66,7 +64,7 @@ def power_table(n_players: int) -> list:
     return _POWERS_9_10
 
 
-class SecretGovGame:
+class SecretHitlerGame:
     def __init__(self, player_ids: list[int], rng: Optional[random.Random] = None):
         n = len(player_ids)
         if n not in ROLE_COUNTS:
@@ -77,18 +75,18 @@ class SecretGovGame:
 
         self.seats: list[int] = list(player_ids)
         self.rng.shuffle(self.seats)
-        n_blue, n_red = ROLE_COUNTS[n]
-        roles = ["blue"] * n_blue + ["red"] * n_red + ["boss"]
+        n_liberal, n_fascist = ROLE_COUNTS[n]
+        roles = ["liberal"] * n_liberal + ["fascist"] * n_fascist + ["hitler"]
         self.rng.shuffle(roles)
         self.roles: dict[int, str] = dict(zip(self.seats, roles))
         self.alive: list[int] = list(self.seats)
 
-        self.deck: list[str] = ["blue"] * DECK_BLUE + ["red"] * DECK_RED
+        self.deck: list[str] = ["liberal"] * DECK_LIBERAL + ["fascist"] * DECK_FASCIST
         self.rng.shuffle(self.deck)
         self.discard: list[str] = []
 
-        self.blue_enacted = 0
-        self.red_enacted = 0
+        self.liberal_enacted = 0
+        self.fascist_enacted = 0
         self.election_tracker = 0
 
         self.president: int = self.seats[0]
@@ -118,20 +116,20 @@ class SecretGovGame:
         return len(self.seats)
 
     def party_of(self, pid: int) -> str:
-        return "blue" if self.roles[pid] == "blue" else "red"
+        return "liberal" if self.roles[pid] == "liberal" else "fascist"
 
-    def boss(self) -> int:
-        return next(p for p, r in self.roles.items() if r == "boss")
+    def hitler(self) -> int:
+        return next(p for p, r in self.roles.items() if r == "hitler")
 
     def knowledge(self, pid: int) -> list[tuple[int, str]]:
         """What a player is told about others at game start: [(player, role)]."""
         role = self.roles[pid]
-        if role == "blue":
+        if role == "liberal":
             return []
-        team = [(p, r) for p, r in self.roles.items() if r in ("red", "boss") and p != pid]
-        if role == "red":
+        team = [(p, r) for p, r in self.roles.items() if r in ("fascist", "hitler") and p != pid]
+        if role == "fascist":
             return team
-        # boss: knows teammates only in 5-6 player games
+        # hitler: knows teammates only in 5-6 player games
         return team if self.n_players <= 6 else []
 
     def eligible_chancellors(self) -> list[int]:
@@ -153,7 +151,7 @@ class SecretGovGame:
         return targets
 
     def veto_available(self) -> bool:
-        return self.red_enacted >= VETO_UNLOCK and not self.veto_refused
+        return self.fascist_enacted >= VETO_UNLOCK and not self.veto_refused
 
     def votes_needed(self) -> int:
         return len(self.alive)
@@ -225,13 +223,13 @@ class SecretGovGame:
         self._new_round(events)
 
     def _enact(self, policy: str, events: list[Event], chaos: bool = False):
-        if policy == "blue":
-            self.blue_enacted += 1
+        if policy == "liberal":
+            self.liberal_enacted += 1
         else:
-            self.red_enacted += 1
+            self.fascist_enacted += 1
         self.election_tracker = 0
         events.append(Event("enacted", {"policy": policy, "chaos": chaos,
-                                        "blue": self.blue_enacted, "red": self.red_enacted}))
+                                        "liberal": self.liberal_enacted, "fascist": self.fascist_enacted}))
         entry = {"round": self.round, "president": None if chaos else self.president,
                  "chancellor": None if chaos else self.chancellor,
                  "policy": policy, "chaos": chaos}
@@ -239,15 +237,15 @@ class SecretGovGame:
             entry["votes"] = dict(self.current_votes)
         self.history.append(entry)
         self._reshuffle_if_needed(events)
-        if self.blue_enacted >= BLUE_TO_WIN:
-            self._end("blue", "policies", events)
+        if self.liberal_enacted >= LIBERAL_TO_WIN:
+            self._end("liberal", "policies", events)
             return
-        if self.red_enacted >= RED_TO_WIN:
-            self._end("red", "policies", events)
+        if self.fascist_enacted >= FASCIST_TO_WIN:
+            self._end("fascist", "policies", events)
             return
-        if policy == "red" and not chaos:
-            power = power_table(self.n_players)[self.red_enacted - 1]
-            if self.red_enacted == VETO_UNLOCK:
+        if policy == "fascist" and not chaos:
+            power = power_table(self.n_players)[self.fascist_enacted - 1]
+            if self.fascist_enacted == VETO_UNLOCK:
                 events.append(Event("veto_unlocked"))
             if power:
                 self.pending_power = power
@@ -292,14 +290,14 @@ class SecretGovGame:
             return events
         self.last_president = self.president
         self.last_chancellor = self.chancellor
-        if self.red_enacted >= BOSS_DANGER:
-            if self.roles[self.chancellor] == "boss":
+        if self.fascist_enacted >= HITLER_DANGER:
+            if self.roles[self.chancellor] == "hitler":
                 self.history.append({"round": self.round, "president": self.president,
                                      "chancellor": self.chancellor, "policy": None,
-                                     "boss_elected": True, "votes": dict(self.votes)})
-                self._end("red", "boss_elected", events)
+                                     "hitler_elected": True, "votes": dict(self.votes)})
+                self._end("fascist", "hitler_elected", events)
                 return events
-            events.append(Event("not_boss", {"chancellor": self.chancellor}))
+            events.append(Event("not_hitler", {"chancellor": self.chancellor}))
         self._reshuffle_if_needed(events)
         self.pres_hand = [self.deck.pop(0) for _ in range(3)]
         self.phase = LEG_PRES
@@ -393,8 +391,8 @@ class SecretGovGame:
         elif power == KILL:
             self.alive.remove(target)
             events.append(Event("killed", {"president": actor, "target": target}))
-            if self.roles[target] == "boss":
-                self._end("blue", "boss_killed", events)
+            if self.roles[target] == "hitler":
+                self._end("liberal", "hitler_killed", events)
             else:
                 self._new_round(events)
         return events
@@ -444,7 +442,7 @@ class SecretGovGame:
     def modkill(self, target: int) -> list[Event]:
         """Remove a player for inactivity or rule-breaking, between governments only.
 
-        Uses no power and changes no tracker. If the boss is removed the game does NOT
+        Uses no power and changes no tracker. If the hitler is removed the game does NOT
         end automatically; the host decides the result.
         """
         if self.phase != NOMINATE:
@@ -454,7 +452,7 @@ class SecretGovGame:
             raise GameError("That player isn't alive.")
         if len(self.alive) <= 3:
             raise GameError("Too few players are left to remove another one. End the game instead.")
-        events = [Event("modkilled", {"target": target, "boss": self.roles[target] == "boss"})]
+        events = [Event("modkilled", {"target": target, "hitler": self.roles[target] == "hitler"})]
         if target == self.president:
             nxt = self._next_alive_after(target)
             self.alive.remove(target)
@@ -470,7 +468,7 @@ class SecretGovGame:
         return {
             "rng": rng_dump(self.rng), "seats": self.seats, "roles": self.roles,
             "alive": self.alive, "deck": self.deck, "discard": self.discard,
-            "blue_enacted": self.blue_enacted, "red_enacted": self.red_enacted,
+            "liberal_enacted": self.liberal_enacted, "fascist_enacted": self.fascist_enacted,
             "election_tracker": self.election_tracker, "president": self.president,
             "chancellor": self.chancellor, "last_president": self.last_president,
             "last_chancellor": self.last_chancellor, "special_return": self.special_return,
@@ -483,14 +481,14 @@ class SecretGovGame:
         }
 
     @classmethod
-    def from_dict(cls, d: dict) -> "SecretGovGame":
+    def from_dict(cls, d: dict) -> "SecretHitlerGame":
         g = cls.__new__(cls)
         g.rng = rng_load(d["rng"])
         g.seats = [int(x) for x in d["seats"]]
         g.roles = {int(k): v for k, v in d["roles"].items()}
         g.alive = [int(x) for x in d["alive"]]
         g.deck, g.discard = list(d["deck"]), list(d["discard"])
-        g.blue_enacted, g.red_enacted = d["blue_enacted"], d["red_enacted"]
+        g.liberal_enacted, g.fascist_enacted = d["liberal_enacted"], d["fascist_enacted"]
         g.election_tracker = d["election_tracker"]
         g.president = int(d["president"])
         for k in ("chancellor", "last_president", "last_chancellor", "special_return"):

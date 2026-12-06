@@ -1,7 +1,7 @@
 # Player guide
 
 Two games, one bot: **Secret Hitler** (`/sh`) and **The Resistance: Avalon** (`/avalon`). For short
-practice lessons, use `/learn`.
+practice lessons, use `/learn`. This guide is also in the bot: `/guide`.
 
 ## Joining and your role
 
@@ -84,7 +84,7 @@ games are running in the channel, pick one with `game:`.
 | `/sh votes` · `/sh votestats` | votes on a government · voting records |
 | `/sh claim` · `/sh claims` · `/sh unclaim` | claims |
 | `/sh sub join` · `/sh quit` | substitutes · leaving |
-| `/sh rules` · `/learn` · `/help` | rules · lessons · commands |
+| `/sh rules` · `/learn` · `/help` · `/guide` | rules · lessons · commands · this guide |
 | `/notes edit` · `/notes view` | your private notebook |
 
 (Swap `/sh` for `/avalon` in the other game.)

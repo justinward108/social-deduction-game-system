@@ -1,14 +1,14 @@
-"""Complete hidden-government games through the Discord layer, plus restart in the middle."""
+"""Complete Secret Hitler games through the Discord layer, plus restart in the middle."""
 import random
 
 import pytest
 
 from fakes import World, run
-from hrbots.secret_gov import engine as E
-from hrbots.secret_gov.cog import SecretGovCog
+from hrbots.secret_hitler import engine as E
+from hrbots.secret_hitler.cog import SecretHitlerCog
 
 
-async def gov_step(w: World, cog, rng):
+async def sh_step(w: World, cog, rng):
     t = cog.table_in_channel(w.channel.id)
     if t is None:
         return False
@@ -42,18 +42,18 @@ def test_full_game(tmp_path, n, seed):
     rng = random.Random(seed)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         players = list(range(100, 100 + n))
         table = await w.lobby(cog, players)
         g = table.game
-        # channels: host room, team chat (reds only, never the boss), dead chat
+        # channels: host room, team chat (fascists only, never the hitler), dead chat
         assert {"category", "host", "team", "dead"} <= set(table.channels)
         team = w.guild.get_channel(table.channels["team"])
-        boss = g.boss()
-        reds = [p for p in g.seats if g.roles[p] == "red"]
+        hitler = g.hitler()
+        fascists = [p for p in g.seats if g.roles[p] == "fascist"]
         for p in g.seats:
-            assert team.can_view(w.people[p]) == (p in reds), (p, g.roles[p])
-        assert not team.can_view(w.people[boss])
+            assert team.can_view(w.people[p]) == (p in fascists), (p, g.roles[p])
+        assert not team.can_view(w.people[hitler])
         # roles were DMed
         for p in g.seats:
             assert any("You are **" in dm for dm in w.people[p].dms)
@@ -65,7 +65,7 @@ def test_full_game(tmp_path, n, seed):
         errs = await w.click(cog, other, "nominate", [str(g.eligible_chancellors()[0])], expect_ok=False)
         assert errs
         for _ in range(400):
-            if not await gov_step(w, cog, rng):
+            if not await sh_step(w, cog, rng):
                 break
             for path in ("board", "history", "info", "role", "votes", "claims", "votestats"):
                 if cog.table_in_channel(w.channel.id) is None:
@@ -88,7 +88,7 @@ def test_full_game(tmp_path, n, seed):
         elections = sum(1 for h in g.history if "votes" in h)
         assert vote_posts == elections, (vote_posts, elections)
         # finished game is still in the database for stats
-        data = await w.store.last_game_in_channel("secret_gov", w.channel.id)
+        data = await w.store.last_game_in_channel("secret_hitler", w.channel.id)
         assert data["active"] is False and data["game"]["phase"] == "over"
         await w.run(cog, "votestats", w.people[100])   # after the game: full breakdown
         assert not w.crashes(), w.crashes()
@@ -101,12 +101,12 @@ def test_dead_player_is_muted_mid_game(tmp_path):
     w = World(tmp_path)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         table = await w.lobby(cog, list(range(100, 107)))
         g = table.game
-        g.red_enacted = 3
+        g.fascist_enacted = 3
         g.phase, g.pending_power = E.POWER, E.KILL
-        target = next(p for p in g.power_targets() if g.roles[p] != "boss")
+        target = next(p for p in g.power_targets() if g.roles[p] != "hitler")
         await cog.post_prompt(table)
         await w.click(cog, g.president, "power", [str(target)])
         assert target not in g.alive
@@ -114,8 +114,8 @@ def test_dead_player_is_muted_mid_game(tmp_path):
         dead = w.guild.get_channel(table.channels["dead"])
         assert dead.can_view(w.people[target])
         assert any(r.name.endswith("Dead") for r in w.people[target].roles)
-        # a dead red can still read but not speak in team chat
-        if g.roles[target] == "red":
+        # a dead fascist can still read but not speak in team chat
+        if g.roles[target] == "fascist":
             team = w.guild.get_channel(table.channels["team"])
             assert team.can_view(w.people[target]) and not team.can_send(w.people[target])
         assert not w.crashes(), w.crashes()
@@ -129,20 +129,20 @@ def test_restart_mid_game_continues(tmp_path):
     rng = random.Random(3)
 
     async def go():
-        (cog,) = await w.open(SecretGovCog)
+        (cog,) = await w.open(SecretHitlerCog)
         await w.lobby(cog, list(range(100, 108)))
         for _ in range(6):
-            await gov_step(w, cog, rng)
+            await sh_step(w, cog, rng)
         old = cog.table_in_channel(w.channel.id)
         before = old.to_dict()
         # "restart": a brand-new cog loading from the same database
         w.bot.cogs.clear()
-        (cog2,) = await w.open(SecretGovCog)
+        (cog2,) = await w.open(SecretHitlerCog)
         t2 = cog2.table_in_channel(w.channel.id)
         assert t2.to_dict() == before
         await cog2.on_ready()
         for _ in range(400):
-            if not await gov_step(w, cog2, rng):
+            if not await sh_step(w, cog2, rng):
                 break
         assert cog2.table_in_channel(w.channel.id) is None
         assert not w.crashes(), w.crashes()

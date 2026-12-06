@@ -20,7 +20,3 @@ endorsed by Goat, Wolf, & Cabbage LLC or the game's creators.
 Cards, using its role names for play on a private server. All rules and help text is original
 wording; no rulebook text, artwork, logos or card designs are included. Not affiliated with,
 sponsored by, or endorsed by Indie Boards & Cards.
-
-## Alternative themes
-
-The `council` and `expedition` themes are original name sets that can replace the official names.
