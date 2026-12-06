@@ -16,10 +16,10 @@ def _load_dotenv(path: Path) -> None:
         os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
-_load_dotenv(Path(os.environ.get("HRBOTS_ENV", ".env")))
+_load_dotenv(Path(os.environ.get("SDGSYSTEM_ENV", ".env")))
 
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN", "")
-DB_PATH = os.environ.get("DB_PATH", "hrbots.db")
+DB_PATH = os.environ.get("DB_PATH", "sdgsystem.db")
 # Optional: a server id to sync slash commands to instantly while testing.
 DEV_GUILD_ID = int(os.environ["DEV_GUILD_ID"]) if os.environ.get("DEV_GUILD_ID") else None
 # Typed votes ("Aye", "Nay", "Approve"…) need the privileged Message Content intent.

@@ -11,7 +11,7 @@ import re
 
 import discord
 
-from hrbots.store import Store
+from sdgsystem.store import Store
 
 _ids = itertools.count(10_000)
 MISSING = object()   # "argument not passed" (Discord keeps existing components)

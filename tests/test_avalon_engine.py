@@ -2,8 +2,8 @@ import random
 
 import pytest
 
-from hrbots.avalon import engine as E
-from hrbots.avalon.engine import AvalonGame, GameError, validate_roles
+from sdgsystem.avalon import engine as E
+from sdgsystem.avalon.engine import AvalonGame, GameError, validate_roles
 
 ALL_COMBOS = [
     [],

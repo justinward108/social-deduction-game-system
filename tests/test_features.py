@@ -6,13 +6,13 @@ import discord
 import pytest
 
 from fakes import FakeInteraction, FakeMessage, World, run
-from hrbots import config
-from hrbots.general import GeneralCog, help_page
-from hrbots import learning
-from hrbots.avalon import engine as QE
-from hrbots.avalon.cog import AvalonCog
-from hrbots.secret_hitler import engine as E
-from hrbots.secret_hitler.cog import SecretHitlerCog
+from sdgsystem import config
+from sdgsystem.general import GeneralCog, help_page
+from sdgsystem import learning
+from sdgsystem.avalon import engine as QE
+from sdgsystem.avalon.cog import AvalonCog
+from sdgsystem.secret_hitler import engine as E
+from sdgsystem.secret_hitler.cog import SecretHitlerCog
 from test_secret_hitler_flow import sh_step
 from test_avalon_flow import avalon_step
 
@@ -544,8 +544,8 @@ def test_both_games_same_channel_same_players(tmp_path):
 
 
 def test_rules_text_fits():
-    from hrbots.secret_hitler import cog as shc
-    from hrbots.avalon import cog as av
+    from sdgsystem.secret_hitler import cog as shc
+    from sdgsystem.avalon import cog as av
     assert len(shc.rules_text(shc.NAMES)) <= 2000
     assert len(av.rules_text(av.NAMES)) <= 2000
 
@@ -600,7 +600,7 @@ def test_manual_lock_and_unlock_keep_dead_players_muted(tmp_path):
 
 # ---------------------------------------------------------------- guides inside the bot
 def test_guides_render_and_navigate(tmp_path):
-    from hrbots import guides
+    from sdgsystem import guides
     w = World(tmp_path)
 
     async def go():

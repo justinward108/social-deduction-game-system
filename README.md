@@ -1,4 +1,6 @@
-# remade-social-deduction
+# Social Deduction Game System
+
+*sdgsystem for short · repo: remade-social-deduction*
 
 A private Discord bot that runs **Secret Hitler** (`/sh`) and **The Resistance: Avalon** (`/avalon`),
 built on the same systems as [The Modfather](https://github.com/justinward108/the-modfather).
@@ -77,13 +79,13 @@ revives, and modkill in `/avalon` (its team sizes are fixed, so replace the play
 ```bash
 git clone https://github.com/justinward108/remade-social-deduction.git && cd remade-social-deduction
 sudo bash deploy/install.sh
-sudo nano /opt/hrbots/app/.env        # DISCORD_TOKEN, DEFAULT_TIMEZONE
-sudo systemctl start hrbots
-journalctl -u hrbots -f               # logs
+sudo nano /opt/sdgsystem/app/.env        # DISCORD_TOKEN, DEFAULT_TIMEZONE
+sudo systemctl start sdgsystem
+journalctl -u sdgsystem -f               # logs
 ```
 
-`install.sh` creates an `hrbots` system user and installs into `/opt/hrbots`; the database lives in
-`/opt/hrbots/data/`. To update: `git pull && sudo bash deploy/update.sh` (it backs up the database
+`install.sh` creates an `sdgsystem` system user and installs into `/opt/sdgsystem`; the database lives in
+`/opt/sdgsystem/data/`. To update: `git pull && sudo bash deploy/update.sh` (it backs up the database
 first; running games resume, deadlines included). It runs alongside The Modfather without clashing.
 
 Slash commands registered globally can take up to an hour to appear the first time. Set
@@ -94,15 +96,15 @@ Slash commands registered globally can take up to an hour to appear the first ti
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-cp .env.example .env                  # set DISCORD_TOKEN, and DB_PATH=hrbots.db
-python -m hrbots                      # both games (or: secret_hitler | avalon for just one)
+cp .env.example .env                  # set DISCORD_TOKEN, and DB_PATH=sdgsystem.db
+python -m sdgsystem                      # both games (or: secret_hitler | avalon for just one)
 python -m pytest -q
 ```
 
 ## Changing the wording
 
-Every word players see is in one file per game: `hrbots/secret_hitler/names.py` and
-`hrbots/avalon/names.py`. Edit it and restart the bot.
+Every word players see is in one file per game: `sdgsystem/secret_hitler/names.py` and
+`sdgsystem/avalon/names.py`. Edit it and restart the bot.
 
 ## Licensing (short version; not legal advice)
 
@@ -113,7 +115,7 @@ This is a private, non-commercial bot for a private server.
   stay under the same license.
 - **Avalon** has no open license. The bot uses its names and implements its mechanics; it doesn't
   copy its rulebook text or art. That's a reasonable footing for a private server. If the bot ever
-  goes public, rename Avalon's words in `hrbots/avalon/names.py` and the command first.
+  goes public, rename Avalon's words in `sdgsystem/avalon/names.py` and the command first.
 - No art, logos or card layouts from either game are used anywhere.
 
 ## Tests

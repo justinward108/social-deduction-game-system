@@ -1,6 +1,6 @@
 # Player guide
 
-Two games, one bot: **Secret Hitler** (`/sh`) and **The Resistance: Avalon** (`/avalon`). For short
+The Social Deduction Game System runs two games: **Secret Hitler** (`/sh`) and **The Resistance: Avalon** (`/avalon`). For short
 practice lessons, use `/learn`. This guide is also in the bot: `/guide`.
 
 ## Joining and your role

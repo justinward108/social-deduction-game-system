@@ -4,8 +4,8 @@ import random
 import pytest
 
 from fakes import World, run
-from hrbots.avalon import engine as E
-from hrbots.avalon.cog import AvalonCog
+from sdgsystem.avalon import engine as E
+from sdgsystem.avalon.cog import AvalonCog
 
 
 async def avalon_step(w: World, cog, rng):

@@ -19,9 +19,12 @@ import discord
 
 from .errors import GameError  # noqa: F401  (re-exported)
 
-log = logging.getLogger("hrbots")
+log = logging.getLogger("sdgsystem")
 
 ROOT = Path(__file__).resolve().parent.parent
+
+BOT_NAME = "Social Deduction Game System"
+BOT_SHORT = "sdgsystem"
 
 MIN_PLAYERS = 5
 MAX_PLAYERS = 10

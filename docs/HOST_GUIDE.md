@@ -1,6 +1,6 @@
 # Host guide
 
-This bot runs two games: **Secret Hitler** (`/sh`) and **The Resistance: Avalon** (`/avalon`).
+The Social Deduction Game System runs two games: **Secret Hitler** (`/sh`) and **The Resistance: Avalon** (`/avalon`).
 Everything below works the same for both; swap `/sh` for `/avalon`. The bot is the GM, so you can
 host and play at the same time. This guide is also in the bot: `/guide which:Host guide`.
 

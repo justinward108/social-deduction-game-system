@@ -4,8 +4,8 @@ import random
 import pytest
 
 from fakes import World, run
-from hrbots.secret_hitler import engine as E
-from hrbots.secret_hitler.cog import SecretHitlerCog
+from sdgsystem.secret_hitler import engine as E
+from sdgsystem.secret_hitler.cog import SecretHitlerCog
 
 
 async def sh_step(w: World, cog, rng):

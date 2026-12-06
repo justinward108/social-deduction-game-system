@@ -1,5 +1,7 @@
-"""Run the bot:  python -m hrbots            (both games, the normal setup)
-               python -m hrbots secret_hitler | avalon   (just one game)
+"""Run the Social Deduction Game System (sdgsystem) Discord bot:
+
+    python -m sdgsystem                          both games (the normal setup)
+    python -m sdgsystem secret_hitler | avalon   just one game
 
 Settings come from environment variables or a .env file; see .env.example.
 """
@@ -13,12 +15,12 @@ from . import config
 from .store import Store
 
 GAMES = {
-    "secret_hitler": "hrbots.secret_hitler.cog",
-    "avalon": "hrbots.avalon.cog",
+    "secret_hitler": "sdgsystem.secret_hitler.cog",
+    "avalon": "sdgsystem.avalon.cog",
 }
 
 
-class HiddenRoleBot(commands.Bot):
+class SDGSystemBot(commands.Bot):
     def __init__(self, games: list[str]):
         intents = discord.Intents.default()
         intents.members = config.MEMBERS_INTENT        # replacement requests when players leave
@@ -31,7 +33,7 @@ class HiddenRoleBot(commands.Bot):
         await self.store.open()
         for key in self.games:
             await self.load_extension(GAMES[key])
-        await self.load_extension("hrbots.general")
+        await self.load_extension("sdgsystem.general")
         if config.DEV_GUILD_ID:
             guild = discord.Object(id=config.DEV_GUILD_ID)
             self.tree.copy_global_to(guild=guild)
@@ -42,7 +44,7 @@ class HiddenRoleBot(commands.Bot):
                      "" if config.DEV_GUILD_ID else " globally (can take a while to appear)")
 
     async def on_ready(self):
-        logging.info("Logged in as %s in %d server(s)", self.user, len(self.guilds))
+        logging.info("Social Deduction Game System logged in as %s in %d server(s)", self.user, len(self.guilds))
 
     async def close(self):
         await self.store.close()
@@ -57,7 +59,7 @@ def main():
     if not config.DISCORD_TOKEN:
         sys.exit("DISCORD_TOKEN is not set. Copy .env.example to .env and fill it in.")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    bot = HiddenRoleBot(list(GAMES) if which == "both" else [which])
+    bot = SDGSystemBot(list(GAMES) if which == "both" else [which])
     bot.run(config.DISCORD_TOKEN, log_handler=None)
 
 

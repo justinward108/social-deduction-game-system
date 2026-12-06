@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from hrbots.timeparse import TimeError, default_deadline, parse_duration, parse_when
+from sdgsystem.timeparse import TimeError, default_deadline, parse_duration, parse_when
 
 TZ = "America/Chicago"
 CT = ZoneInfo(TZ)

@@ -15,10 +15,10 @@ from discord.ext import commands
 
 from . import config, guides, learning, timeparse
 from .base import BaseGameCog, Guard
-from .core import GameError, chunks, reply_ephemeral
+from .core import BOT_NAME, GameError, chunks, reply_ephemeral
 from .store import NOTE_LIMIT
 
-log = logging.getLogger("hrbots")
+log = logging.getLogger("sdgsystem")
 
 GAME_TITLES = {"secret_hitler": "Secret Hitler", "avalon": "Avalon"}
 TOPICS = {"overview": "Getting started", "sh": "/sh — Secret Hitler", "avalon": "/avalon — Avalon",
@@ -45,13 +45,13 @@ def category(name: str) -> str:
 
 def help_page(bot, owner: int, topic: str = "overview", command: Optional[str] = None):
     cmds = all_commands(bot)
-    embed = discord.Embed(title="Help", color=0x5865F2)
+    embed = discord.Embed(title=f"{BOT_NAME} · Help", color=0x5865F2)
     if command:
         sel = next((c for c in cmds if c.qualified_name == command.strip().lstrip("/")), None)
         if sel is None:
             embed.description = "I couldn't find that command. Pick it from the suggestions, or choose a topic."
         else:
-            embed.title = f"Help · /{sel.qualified_name}"
+            embed.title = f"{BOT_NAME} · Help · /{sel.qualified_name}"
             embed.description = sel.description
             usage = " ".join(p.display_name if p.required else f"[{p.display_name}]" for p in sel.parameters)
             embed.add_field(name="Usage", value=f"`/{sel.qualified_name}{' ' if usage else ''}{usage}`", inline=False)
@@ -64,7 +64,7 @@ def help_page(bot, owner: int, topic: str = "overview", command: Optional[str] =
             embed.set_footer(text="[Brackets] mean optional")
     elif topic == "overview":
         embed.description = (
-            "**Two games, one bot.** `/sh` is Secret Hitler; `/avalon` is The Resistance: Avalon. "
+            f"**{BOT_NAME}** runs two games: `/sh` is Secret Hitler; `/avalon` is The Resistance: Avalon. "
             "Both can run at once, even in the same channel.\n\n"
             "**New?** `/learn` has short private lessons with practice questions, and `/guide` has the full "
             "player and host guides.\n"
@@ -132,7 +132,7 @@ class GeneralCog(commands.Cog):
             try:
                 guides.pages(which)
             except OSError:
-                log.error("Guide file missing: %s (copy the docs folder next to hrbots/)", guides.FILES[which])
+                log.error("Guide file missing: %s (copy the docs folder next to sdgsystem/)", guides.FILES[which])
 
     def game_cogs(self) -> list[BaseGameCog]:
         return [c for c in self.bot.cogs.values() if isinstance(c, BaseGameCog)]

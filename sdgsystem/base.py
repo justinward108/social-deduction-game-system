@@ -28,7 +28,7 @@ from .core import (DEFAULT_SETTINGS, HIDDEN, MAJORITY, MAX_PLAYERS, MIN_PLAYERS,
                    Components, GameError, Table, chunks, make_dynamic_items, mention,
                    reply_ephemeral)
 
-log = logging.getLogger("hrbots")
+log = logging.getLogger("sdgsystem")
 NO_MENTIONS = discord.AllowedMentions.none()
 
 

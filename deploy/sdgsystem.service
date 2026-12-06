@@ -1,0 +1,23 @@
+[Unit]
+Description=Social Deduction Game System (sdgsystem) Discord bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sdgsystem
+Group=sdgsystem
+WorkingDirectory=/opt/sdgsystem/app
+Environment=SDGSYSTEM_ENV=/opt/sdgsystem/app/.env
+ExecStart=/opt/sdgsystem/venv/bin/python -m sdgsystem
+Restart=on-failure
+RestartSec=5
+# hardening (same as The Modfather)
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/sdgsystem/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

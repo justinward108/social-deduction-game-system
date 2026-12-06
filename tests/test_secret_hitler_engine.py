@@ -2,8 +2,8 @@ import random
 
 import pytest
 
-from hrbots.secret_hitler import engine as E
-from hrbots.secret_hitler.engine import SecretHitlerGame, GameError
+from sdgsystem.secret_hitler import engine as E
+from sdgsystem.secret_hitler.engine import SecretHitlerGame, GameError
 
 
 def cards_total(g):
