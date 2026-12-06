@@ -14,9 +14,8 @@ import random
 from dataclasses import dataclass, field
 from typing import Optional
 
-
-class GameError(Exception):
-    """Raised when an action is not legal right now. Message is user-facing."""
+from ..errors import GameError  # noqa: F401  (re-exported)
+from ..serial import int_keys, opt_int, rng_dump, rng_load
 
 
 @dataclass
@@ -326,6 +325,91 @@ class QuestGame:
             return []
         known_evil = {p for p, _ in self.knowledge(a)} | {a}
         return [p for p in self.seats if p not in known_evil]
+
+    # ------------------------------------------------------------ deadlines
+    def timeout(self) -> list[Event]:
+        """Apply the default action when the current step's deadline passes.
+
+        propose     -> leadership passes and it counts as a rejected team
+        vote        -> anyone who hasn't voted counts as a reject
+        quest       -> missing cards count as success
+        seer token  -> a random eligible player is examined
+        assassinate -> a random eligible player is named
+        """
+        if self.phase == OVER:
+            raise GameError("The game is over.")
+        events: list[Event] = []
+        if self.phase == PROPOSE:
+            events.append(Event("timeout", {"step": PROPOSE, "player": self.leader}))
+            self.history.append({"quest": self.quest_index + 1, "leader": self.leader, "team": [],
+                                 "approved": False, "votes": {}, "skipped": True})
+            self._advance_leader()
+            self.rejects += 1
+            if self.rejects >= MAX_REJECTS:
+                self._end("evil", "rejects", events)
+            else:
+                self._next_proposal(events)
+        elif self.phase == VOTE:
+            missing = [p for p in self.seats if p not in self.votes]
+            events.append(Event("timeout", {"step": VOTE, "missing": missing}))
+            for p in missing:
+                self.votes[p] = False
+            events += self._resolve_vote()
+        elif self.phase == QUEST:
+            missing = [p for p in self.team if p not in self.cards]
+            events.append(Event("timeout", {"step": QUEST, "missing": missing}))
+            for p in missing:
+                self.cards[p] = True
+            events += self._resolve_quest()
+        elif self.phase == SEER:
+            events.append(Event("timeout", {"step": SEER, "player": self.seer_holder}))
+            events += self.use_seer(self.seer_holder, self.rng.choice(self.seer_targets()))
+        elif self.phase == ASSASSINATE:
+            events.append(Event("timeout", {"step": ASSASSINATE, "player": self.assassin()}))
+            events += self.assassinate(self.assassin(), self.rng.choice(self.assassin_choices()))
+        return events
+
+    # ---------------------------------------------------------- persistence
+    def to_dict(self) -> dict:
+        return {
+            "rng": rng_dump(self.rng), "specials": self.specials, "seats": self.seats,
+            "roles": self.roles, "leader_idx": self.leader_idx, "quest_index": self.quest_index,
+            "results": self.results, "fail_counts": self.fail_counts, "rejects": self.rejects,
+            "team": self.team, "votes": self.votes, "cards": self.cards, "phase": self.phase,
+            "winner": self.winner, "win_reason": self.win_reason,
+            "assassin_target": self.assassin_target, "history": self.history,
+            "private_log": self.private_log, "seer_enabled": self.seer_enabled,
+            "seer_holder": self.seer_holder, "seer_past": sorted(self.seer_past),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "QuestGame":
+        g = cls.__new__(cls)
+        g.rng = rng_load(d["rng"])
+        g.specials = list(d["specials"])
+        g.seats = [int(x) for x in d["seats"]]
+        g.roles = {int(k): v for k, v in d["roles"].items()}
+        g.leader_idx, g.quest_index = d["leader_idx"], d["quest_index"]
+        g.results, g.fail_counts = list(d["results"]), list(d["fail_counts"])
+        g.rejects = d["rejects"]
+        g.team = [int(x) for x in d["team"]]
+        g.votes = int_keys(d["votes"])
+        g.cards = int_keys(d["cards"])
+        g.phase, g.winner, g.win_reason = d["phase"], d["winner"], d["win_reason"]
+        g.assassin_target = opt_int(d["assassin_target"])
+        g.history = []
+        for h in d["history"]:
+            h = dict(h)
+            h["leader"] = int(h["leader"])
+            h["team"] = [int(x) for x in h["team"]]
+            h["votes"] = int_keys(h["votes"])
+            g.history.append(h)
+        g.private_log = {int(k): [(e[0], int(e[1]), e[2]) for e in v]
+                         for k, v in d["private_log"].items()}
+        g.seer_enabled = d["seer_enabled"]
+        g.seer_holder = opt_int(d["seer_holder"])
+        g.seer_past = {int(x) for x in d["seer_past"]}
+        return g
 
     # ---------------------------------------------------------- moderation
     def replace_player(self, old: int, new: int):

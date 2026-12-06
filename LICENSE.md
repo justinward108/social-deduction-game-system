@@ -23,7 +23,8 @@ What that means in practice:
 ## 2. Everything else: MIT
 
 All other files, including the Avalon-style quest game (`hrbots/quest/`, `themes/quest/`), the
-shared Discord code (`hrbots/core.py`, `hrbots/__main__.py`), tests and deploy files:
+shared bot code (everything else under `hrbots/`, some of it adapted from The Modfather by the
+same author), docs, tests and deploy files:
 
 MIT License
 

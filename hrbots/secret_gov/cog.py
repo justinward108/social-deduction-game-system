@@ -1,46 +1,38 @@
-"""Discord front end for the Secret Hitler-style game.
+"""Discord front end for the Secret Hitler-style game, on top of the shared BaseGameCog.
 
-Slash commands live under COMMAND_GROUP (default /gov). Everything private
-(role cards, policy hands, investigation results, peeks) is shown with
-ephemeral messages, so the bot never needs to DM anyone.
+Everything private (role cards, policy hands, investigation results, peeks) is shown
+with ephemeral messages, with durable copies by DM / player room.
 """
 from __future__ import annotations
 
-import logging
+import re
+import time
+from collections import Counter
 from typing import Optional
 
 import discord
 from discord import app_commands
-from discord.ext import commands
 
-from .. import core
-from ..core import Table, Components, mention, reply_ephemeral
+from .. import timeparse
+from ..base import NO_MENTIONS, BaseGameCog, Guard
+from ..core import HIDDEN, MAJORITY, GameError, Table, mention, reply_ephemeral
 from . import engine as E
-from .engine import GameError, SecretGovGame
-
-log = logging.getLogger("hrbots.secret_gov")
-
-GAME_KEY = "secret_gov"
-PREFIX = "sg"
-COMMAND_GROUP = "gov"
-DEFAULT_THEME = "council"
+from .engine import SecretGovGame
 
 POWER_ICON = {E.INVESTIGATE: "🔍", E.PEEK: "👁️", E.SPECIAL: "🗳️", E.KILL: "💀", None: "⬛"}
 
 
-class SecretGovCog(commands.Cog):
-    def __init__(self, bot: commands.Bot):
-        self.bot = bot
-        self.store = core.TableStore(GAME_KEY)
-        self.themes = core.load_themes(GAME_KEY)
-        self.ui = Components(PREFIX)
-        btn, sel = core.make_dynamic_items(PREFIX, lambda: self.on_component)
-        bot.add_dynamic_items(btn, sel)
+class SecretGovCog(BaseGameCog):
+    GAME_KEY = "secret_gov"
+    PREFIX = "sg"
+    COMMAND_GROUP = "gov"
+    DEFAULT_THEME = "council"
+    ICON = "🏛️"
+    ENGINE = SecretGovGame
+    HAS_DEATHS = True
+    GAME_DESCRIPTION = "the hidden-government game"
 
-    # ------------------------------------------------------------ helpers
-    def T(self, table: Table) -> dict:
-        return self.themes.get(table.theme) or self.themes[DEFAULT_THEME]
-
+    # ================================================================ small helpers
     def policy(self, table: Table, p: str) -> str:
         t = self.T(table)
         return f"{t[p + '_emoji']} {t[p + '_policy']}"
@@ -48,12 +40,87 @@ class SecretGovCog(commands.Cog):
     def role_name(self, table: Table, role: str) -> str:
         return self.T(table)[f"{role}_role"]
 
-    async def channel(self, table: Table) -> discord.abc.Messageable:
-        ch = self.bot.get_channel(table.channel_id)
-        if ch is None:
-            ch = await self.bot.fetch_channel(table.channel_id)
-        return ch
+    def initials(self, table: Table) -> dict[str, str]:
+        t = self.T(table)
+        b, r = t["blue_policy"][:1].upper(), t["red_policy"][:1].upper()
+        if b == r:
+            b, r = "B", "R"
+        return {"blue": b, "red": r}
 
+    # ================================================================ base hooks
+    def make_game(self, table: Table):
+        return SecretGovGame(table.lobby)
+
+    def step_key(self, g) -> list:
+        return [g.phase, g.round, g.president, g.pending_power]
+
+    def alive_ids(self, table: Table) -> list[int]:
+        return list(table.game.alive)
+
+    def dead_in(self, table: Table, events) -> list[int]:
+        return [e.data["target"] for e in events if e.kind in ("killed", "modkilled")]
+
+    def team_of_seat(self, table: Table, uid: int) -> str:
+        return MAJORITY if table.game.roles[uid] == "blue" else HIDDEN
+
+    def team_chat_members(self, table: Table) -> list[int]:
+        # The boss never joins: in larger games they don't know their team, and per the
+        # host's ruling they're left out at every player count.
+        return [p for p in table.game.seats if table.game.roles[p] == "red"]
+
+    def team_chat_name(self, table: Table) -> str:
+        return re.sub(r"[^a-z0-9-]+", "-", self.T(table)["red_party"].lower()) + "-chat"
+
+    def team_label(self, table: Table, team: str) -> str:
+        t = self.T(table)
+        return t["blue_party"] + "s" if team == MAJORITY else t["red_party"] + "s"
+
+    def waiting_on(self, table: Table) -> list[int]:
+        g = table.game
+        if g.phase == E.VOTE:
+            return [p for p in g.alive if p not in g.votes]
+        if g.phase == E.LEG_CHAN:
+            return [g.chancellor]
+        return [g.president]
+
+    def step_label(self, table: Table) -> str:
+        g, t = table.game, self.T(table)
+        return {
+            E.NOMINATE: f"The {t['president']}'s nomination",
+            E.VOTE: "The vote",
+            E.LEG_PRES: f"The {t['president']}'s discard",
+            E.LEG_CHAN: f"The {t['chancellor']}'s policy",
+            E.VETO: f"The {t['president']}'s veto answer",
+            E.POWER: f"The {t['president']}'s power",
+        }.get(g.phase, "This step")
+
+    def vote_step_id(self, g) -> str:
+        return f"r{g.round}"
+
+    def is_voting(self, g) -> bool:
+        return g.phase == E.VOTE
+
+    def can_vote(self, g, uid: int) -> bool:
+        return uid in g.alive
+
+    def vote_words(self, table: Table):
+        t = self.T(table)
+        norm = lambda w: re.sub(r"[^\w\s]", "", w).strip().lower()  # noqa: E731
+        return {norm(t["yes"]), "yes"}, {norm(t["no"]), "no"}
+
+    def result_text(self, table: Table) -> str:
+        g = table.game
+        return f"{g.winner}:{g.win_reason}"
+
+    def private_text(self, table: Table, ev) -> str:
+        if ev.kind == "investigate_result":
+            party = self.T(table)[ev.data["party"] + "_party"]
+            return f"🔍 {table.name(ev.data['target'])} belongs to the **{party}s**."
+        if ev.kind == "peek_result":
+            return "👁️ Top three policies (top first): " + ", ".join(self.policy(table, c) for c in ev.data["cards"])
+        return ""
+
+    # ================================================================ text
     def board_embed(self, table: Table, title: Optional[str] = None) -> discord.Embed:
         g: SecretGovGame = table.game
         t = self.T(table)
@@ -64,10 +131,9 @@ class SecretGovCog(commands.Cog):
         red += t["red_emoji"] if g.red_enacted >= E.RED_TO_WIN else "🏁"
         tracker = "●" * g.election_tracker + "○" * (E.CHAOS_AT - g.election_tracker)
         e = discord.Embed(title=title or t["title"], color=0x2B2D31)
-        e.add_field(name=f"{t['blue_policy']} track ({g.blue_enacted}/{E.BLUE_TO_WIN})",
-                    value=blue, inline=False)
+        e.add_field(name=f"{t['blue_policy']} track ({g.blue_enacted}/{E.BLUE_TO_WIN})", value=blue, inline=False)
         e.add_field(name=f"{t['red_policy']} track ({g.red_enacted}/{E.RED_TO_WIN})",
-                    value=red + "\n🔍 inspect · 👁️ peek · 🗳️ special · 💀 " + t["power_kill"].lower(),
+                    value=red + f"\n🔍 inspect · 👁️ peek · 🗳️ special · 💀 {t['power_kill'].lower()}",
                     inline=False)
         e.add_field(name="Failed governments", value=f"{tracker}  (3 = chaos)", inline=True)
         e.add_field(name="Deck / discard", value=f"{len(g.deck)} / {len(g.discard)}", inline=True)
@@ -78,126 +144,160 @@ class SecretGovCog(commands.Cog):
                 tags.append(f"☠️ {t['killed_verb']}")
             if p == g.president and g.phase != E.OVER:
                 tags.append(t["president"])
-            if p in (g.last_president, g.last_chancellor):
-                tags.append("term-limited" if p == g.last_chancellor or len(g.alive) > 5
-                            else "last government")
-            seats.append(f"{table.name(p)}" + (f" — {', '.join(tags)}" if tags else ""))
+            if p == g.last_chancellor or (p == g.last_president and len(g.alive) > 5):
+                tags.append("term-limited")
+            if p in table.needs_replacement:
+                tags.append("needs a sub")
+            seats.append(table.name(p) + (f" — {', '.join(tags)}" if tags else ""))
         e.add_field(name="Seating (turn order)", value="\n".join(seats), inline=False)
         if g.red_enacted >= E.BOSS_DANGER and g.phase != E.OVER:
-            e.add_field(name="⚠️ Danger", value=f"Electing {t['boss_role']} as {t['chancellor']} "
-                        f"now wins the game for the {t['red_party']}s.", inline=False)
+            e.add_field(name="⚠️ Danger", value=f"Electing {t['boss_role']} as {t['chancellor']} now wins "
+                        f"the game for the {t['red_party']}s.", inline=False)
         if g.red_enacted >= E.VETO_UNLOCK and g.phase != E.OVER:
             e.add_field(name="Veto", value="Veto power is unlocked.", inline=False)
+        if table.deadline and g.phase != E.OVER:
+            e.add_field(name="Deadline", value=f"{self.step_label(table)}: {self.deadline_line(table)}", inline=False)
         if t.get("attribution"):
             e.set_footer(text=t["attribution"])
         return e
 
-    def role_text(self, table: Table, pid: int) -> str:
+    def role_text(self, table: Table, uid: int) -> str:
         g: SecretGovGame = table.game
         t = self.T(table)
-        role = g.roles[pid]
+        role = g.roles[uid]
         lines = [f"## You are **{self.role_name(table, role)}**",
-                 f"Team: **{t[g.party_of(pid) + '_party']}s**"]
-        known = g.knowledge(pid)
+                 f"Team: **{t[g.party_of(uid) + '_party']}s**"]
         if role == "blue":
-            lines.append(f"Pass {E.BLUE_TO_WIN} {t['blue_policy']} policies, or "
-                         f"{t['kill_verb']} {t['boss_role']}.")
+            lines.append(f"Pass {E.BLUE_TO_WIN} {t['blue_policy']} policies, or {t['kill_verb']} {t['boss_role']}.")
         else:
-            lines.append(f"Pass {E.RED_TO_WIN} {t['red_policy']} policies, or get {t['boss_role']} "
-                         f"elected {t['chancellor']} after {E.BOSS_DANGER} {t['red_policy']} policies.")
+            lines.append(f"Pass {E.RED_TO_WIN} {t['red_policy']} policies, or get {t['boss_role']} elected "
+                         f"{t['chancellor']} after {E.BOSS_DANGER} {t['red_policy']} policies.")
+        known = g.knowledge(uid)
         if known:
             lines.append("**Your teammates:**")
-            for p, r in known:
-                lines.append(f"• {table.name(p)} — {self.role_name(table, r)}")
+            lines += [f"• {table.name(p)} — {self.role_name(table, r)}" for p, r in known]
         elif role == "boss":
             lines.append("You don't know who your teammates are. They know you.")
-        lines.append("\n_Keep this secret. Use `/%s role` any time to see it again._" % COMMAND_GROUP)
+        if role == "red" and "team" in table.channels:
+            lines.append(f"Your team chat: <#{table.channels['team']}> ({t['boss_role']} isn't in it).")
+        lines.append(f"\n_Keep this secret. `/{self.COMMAND_GROUP} role` shows it again._")
         return "\n".join(lines)
 
-    def notes_text(self, table: Table, pid: int) -> str:
+    def info_text(self, table: Table, uid: int) -> str:
         g: SecretGovGame = table.game
         out = []
-        for entry in g.private_log.get(pid, []):
+        for entry in g.private_log.get(uid, []):
             if entry[0] == "peek":
-                out.append("Peek (top of deck first): " + ", ".join(self.policy(table, c) for c in entry[1]))
+                out.append("👁️ Peek (top first): " + ", ".join(self.policy(table, c) for c in entry[1]))
             elif entry[0] == "investigate":
-                out.append(f"Inspected {table.name(entry[1])}: "
-                           f"**{self.T(table)[entry[2] + '_party']}**")
-        return "\n".join(out) or "You have no private information yet."
+                out.append(f"🔍 {table.name(entry[1])}: **{self.T(table)[entry[2] + '_party']}**")
+        return "\n".join(out) or "You have no private results yet."
 
-    # ------------------------------------------------------------ prompts
+    def start_text(self, table: Table) -> str:
+        g, t = table.game, self.T(table)
+        n_blue, n_red = E.ROLE_COUNTS[g.n_players]
+        boss_note = (f"{t['boss_role']} knows the {t['red_party']}" if g.n_players <= 6
+                     else f"{t['boss_role']} does not know the {t['red_party']}s")
+        return (f"# {self.ICON} {t['title']} begins!\n{' '.join(mention(p) for p in g.seats)}\n"
+                f"{g.n_players} players: {n_blue} {t['blue_role']}s, {n_red} {t['red_role']}"
+                f"{'s' if n_red > 1 else ''} and {t['boss_role']}. The {t['red_party']}s know each other; "
+                f"{boss_note}.\n**Everyone: press the button to see your secret role.**")
+
+    def overview_text(self, table: Table) -> str:
+        g = table.game
+        return "\n".join(f"• {table.name(p)} — {self.role_name(table, g.roles[p])}" for p in g.seats)
+
+    def reveal_lines(self, table: Table) -> str:
+        g = table.game
+        return "\n".join(f"• {table.name(p)} — {self.role_name(table, g.roles[p])}"
+                         + ("" if p in g.alive else " ☠️") for p in g.seats)
+
+    def rules_text(self, table: Optional[Table]) -> str:
+        return rules_text(self.T(table) if table else self.themes[self.DEFAULT_THEME])
+
+    def vote_text(self, table: Table) -> str:
+        g, t = table.game, self.T(table)
+        waiting = [table.name(p) for p in g.alive if p not in g.votes]
+        return (f"🗳️ **Vote:** {t['president']} {mention(g.president)} with {t['chancellor']} "
+                f"{mention(g.chancellor)}\nVoted {len(g.votes)}/{len(g.alive)}. You can change your vote "
+                "until everyone has voted." + (f"\nWaiting on: {', '.join(waiting)}" if waiting else "")
+                + (f"\n{self.deadline_line(table)}" if table.deadline else ""))
+
+    # ================================================================ prompts
     async def post_prompt(self, table: Table):
-        """Post the message asking the right person to act for the current phase."""
         g: SecretGovGame = table.game
-        t = self.T(table)
-        ch = await self.channel(table)
-        ui = self.ui
+        t, ui = self.T(table), self.ui
+        dl = f"\n{self.deadline_line(table)}" if table.deadline else ""
         if g.phase == E.NOMINATE:
             opts = [(table.name(p), str(p)) for p in g.eligible_chancellors()]
-            sel = ui.select(table, "nominate", opts, f"Choose a {t['chancellor']}",
-                            arg=f"r{g.round}")
-            await ch.send(f"**Round {g.round}.** {mention(g.president)}, you are {t['president']}. "
-                          f"Nominate a {t['chancellor']}.", view=ui.view(sel))
+            sel = ui.select(table, "nominate", opts, f"Choose a {t['chancellor']}", arg=f"r{g.round}")
+            await self.post(table, f"**Round {g.round}.** {mention(g.president)}, you are {t['president']}. "
+                                   f"Nominate a {t['chancellor']}.{dl}", view=ui.view(sel))
         elif g.phase == E.VOTE:
-            msg = await ch.send(self.vote_text(table), view=ui.view(
+            msg = await self.post(table, self.vote_text(table), view=ui.view(
                 ui.button(table, t["yes"], "vote", f"y_r{g.round}", discord.ButtonStyle.success),
                 ui.button(table, t["no"], "vote", f"n_r{g.round}", discord.ButtonStyle.danger)))
-            table.msgs["vote"] = msg.id
+            if msg:
+                table.msgs["vote"] = msg.id
         elif g.phase == E.LEG_PRES:
-            await ch.send(f"{mention(g.president)}, draw your three policies and discard one.",
-                          view=ui.view(ui.button(table, "Open my hand", "hand", f"r{g.round}",
-                                                 discord.ButtonStyle.primary, "🃏")))
+            await self.post(table, f"{mention(g.president)}, draw your three policies and discard one.{dl}",
+                            view=ui.view(ui.button(table, "Open my hand", "hand", f"r{g.round}",
+                                                   discord.ButtonStyle.primary, "🃏")))
         elif g.phase == E.LEG_CHAN:
             extra = " Veto is available." if g.veto_available() else ""
-            await ch.send(f"{mention(g.chancellor)}, you received two policies. Enact one.{extra}",
-                          view=ui.view(ui.button(table, "Open my hand", "hand", f"r{g.round}",
-                                                 discord.ButtonStyle.primary, "🃏")))
+            await self.post(table, f"{mention(g.chancellor)}, you received two policies. Enact one.{extra}{dl}",
+                            view=ui.view(ui.button(table, "Open my hand", "hand", f"r{g.round}",
+                                                   discord.ButtonStyle.primary, "🃏")))
         elif g.phase == E.VETO:
-            await ch.send(f"{mention(g.president)}, the {t['chancellor']} wants to veto this agenda. "
-                          "Do you agree?",
-                          view=ui.view(
-                              ui.button(table, "Agree to veto", "veto_answer", f"y_r{g.round}",
-                                        discord.ButtonStyle.danger),
-                              ui.button(table, "Refuse", "veto_answer", f"n_r{g.round}",
-                                        discord.ButtonStyle.secondary)))
+            await self.post(table, f"{mention(g.president)}, the {t['chancellor']} wants to veto this agenda. "
+                                   f"Do you agree?{dl}",
+                            view=ui.view(ui.button(table, "Agree to veto", "veto_answer", f"y_r{g.round}",
+                                                   discord.ButtonStyle.danger),
+                                         ui.button(table, "Refuse", "veto_answer", f"n_r{g.round}")))
         elif g.phase == E.POWER:
             pname = t["power_" + g.pending_power]
             if g.pending_power == E.PEEK:
-                await ch.send(f"**{pname}.** {mention(g.president)}, look at the top three policies.",
-                              view=ui.view(ui.button(table, "Look at the top 3", "peek",
-                                                     f"r{g.round}", discord.ButtonStyle.primary, "👁️")))
+                await self.post(table, f"**{pname}.** {mention(g.president)}, look at the top three policies.{dl}",
+                                view=ui.view(ui.button(table, "Look at the top 3", "peek", f"r{g.round}",
+                                                       discord.ButtonStyle.primary, "👁️")))
             else:
                 opts = [(table.name(p), str(p)) for p in g.power_targets()]
                 sel = ui.select(table, "power", opts, f"{pname}: choose a player", arg=f"r{g.round}")
-                await ch.send(f"**{pname}.** {mention(g.president)}, choose a player.",
-                              view=ui.view(sel))
+                await self.post(table, f"**{pname}.** {mention(g.president)}, choose a player.{dl}",
+                                view=ui.view(sel))
 
-    def vote_text(self, table: Table) -> str:
+    # ================================================================ narration
+    async def narrate(self, table: Table, events: list):
         g: SecretGovGame = table.game
         t = self.T(table)
-        waiting = [table.name(p) for p in g.alive if p not in g.votes]
-        return (f"🗳️ **Vote:** {t['president']} {mention(g.president)} with "
-                f"{t['chancellor']} {mention(g.chancellor)}\n"
-                f"Voted {len(g.votes)}/{len(g.alive)}. You can change your vote until everyone has voted."
-                + (f"\nWaiting on: {', '.join(waiting)}" if waiting else ""))
-
-    async def narrate(self, table: Table, events: list[E.Event]):
-        g: SecretGovGame = table.game
-        t = self.T(table)
-        ch = await self.channel(table)
         lines: list[str] = []
+        pin = False
         board_after = False
+        step_names = {E.NOMINATE: "nominate", E.LEG_PRES: "discard", E.LEG_CHAN: "enact a policy",
+                      E.VETO: "answer the veto", E.POWER: "use their power"}
         for ev in events:
-            d = ev.data
             if ev.private_to is not None:
                 continue
-            k = ev.kind
-            if k == "vote_result":
+            d, k = ev.data, ev.kind
+            if k == "timeout":
+                if d["step"] == E.VOTE:
+                    if d["missing"]:
+                        lines.append("⏰ Voting time is up. Counted as " + t["no"] + ": "
+                                     + ", ".join(table.name(p) for p in d["missing"]) + ".")
+                    else:
+                        lines.append("⏰ Voting time is up.")
+                elif d["step"] == E.NOMINATE:
+                    lines.append(f"⏰ {table.name(d['player'])} didn't nominate in time. The presidency "
+                                 "passes and it counts as a failed government.")
+                else:
+                    lines.append(f"⏰ {table.name(d['player'])} didn't {step_names[d['step']]} in time, so the "
+                                 "bot did it for them" + (" at random." if d["step"] in (E.LEG_PRES, E.LEG_CHAN, E.POWER) else "."))
+            elif k == "vote_result":
                 ys = [table.name(p) for p, v in d["votes"].items() if v]
                 ns = [table.name(p) for p, v in d["votes"].items() if not v]
                 verdict = "**passes**" if d["passed"] else "**fails**"
-                lines.append(f"The vote {verdict}.\n{t['yes']}: {', '.join(ys) or '—'}\n"
-                             f"{t['no']}: {', '.join(ns) or '—'}")
+                lines.append(f"The vote on {table.name(d['president'])} + {table.name(d['chancellor'])} {verdict}.\n"
+                             f"{t['yes']}: {', '.join(ys) or '—'}\n{t['no']}: {', '.join(ns) or '—'}")
             elif k == "tracker":
                 lines.append(f"Failed governments: {d['value']}/{E.CHAOS_AT}.")
             elif k == "chaos":
@@ -205,7 +305,7 @@ class SecretGovCog(commands.Cog):
             elif k == "enacted":
                 how = "forced through by chaos" if d["chaos"] else "enacted"
                 lines.append(f"📜 A **{self.policy(table, d['policy'])}** policy is {how}.")
-                board_after = True
+                board_after = pin = True
             elif k == "reshuffle":
                 lines.append("🔀 The discard pile is shuffled back into the deck.")
             elif k == "not_boss":
@@ -220,374 +320,429 @@ class SecretGovCog(commands.Cog):
                 lines.append(f"🗳️ {table.name(d['president'])} named {table.name(d['target'])} the next "
                              f"{t['president']}. After that government, the turn passes to the player after "
                              f"{table.name(d['president'])} as normal.")
+                pin = True
             elif k == "killed":
                 lines.append(f"💀 {table.name(d['president'])} {t['killed_verb']} {table.name(d['target'])}. "
-                             f"They are out of the game and may not speak about it.")
+                             "They are out of the game and may not speak about it.")
+                pin = True
+            elif k == "modkilled":
+                lines.append(f"🚫 The host removed {table.name(d['target'])} from the game.")
+                pin = True
+                if d["boss"]:
+                    await self.tell_host(table, f"{' '.join(mention(u) for u in table.host_ids())} The player you "
+                                         f"removed was {t['boss_role']}. The game doesn't decide this for you: "
+                                         f"use `/{self.COMMAND_GROUP} host end` with the winner your rules call for.")
             elif k == "veto_proposed":
                 lines.append(f"🛑 {table.name(d['chancellor'])} proposes a veto.")
             elif k == "veto_accepted":
                 lines.append("🛑 Veto accepted. Both policies are discarded.")
             elif k == "veto_refused":
-                lines.append(f"The {t['president']} refuses the veto. "
-                             f"{table.name(d['chancellor'])} must enact a policy.")
+                lines.append(f"The {t['president']} refuses the veto. {table.name(d['chancellor'])} must enact a policy.")
             elif k == "game_over":
-                await self.post_game_over(table, ch, lines)
+                await self.post_game_over(table, lines)
                 return
         if lines:
-            await ch.send("\n".join(lines))
+            await self.post(table, "\n".join(lines), pin=pin, allowed_mentions=NO_MENTIONS)
         if board_after:
-            await ch.send(embed=self.board_embed(table))
+            await self.post(table, embed=self.board_embed(table))
 
-    async def post_game_over(self, table: Table, ch, lines: list[str]):
-        g: SecretGovGame = table.game
-        t = self.T(table)
-        reason = {
-            "policies": "by passing enough policies",
-            "boss_elected": f"by electing {t['boss_role']} as {t['chancellor']}",
-            "boss_killed": f"because {t['boss_role']} was {t['killed_verb']}",
-        }[g.win_reason]
-        winner = t[g.winner + "_party"] + "s"
-        lines.append(f"# 🏆 The {winner} win {reason}!")
-        reveal = "\n".join(f"• {table.name(p)} — {self.role_name(table, g.roles[p])}" for p in g.seats)
+    async def post_game_over(self, table: Table, lines: list[str]):
+        g, t = table.game, self.T(table)
+        reason = {"policies": "by passing enough policies",
+                  "boss_elected": f"by electing {t['boss_role']} as {t['chancellor']}",
+                  "boss_killed": f"because {t['boss_role']} was {t['killed_verb']}"}[g.win_reason]
+        lines.append(f"# 🏆 The {t[g.winner + '_party']}s win {reason}!")
         e = self.board_embed(table, title="Final board")
-        e.add_field(name="Roles", value=reveal, inline=False)
-        await ch.send("\n".join(lines), embed=e)
-        self.store.delete(table.channel_id)
+        e.add_field(name="Roles", value=self.reveal_lines(table), inline=False)
+        await self.post(table, "\n".join(lines), pin=True, embed=e, allowed_mentions=NO_MENTIONS)
 
-    # ------------------------------------------------------------ routing
-    async def on_component(self, interaction: discord.Interaction, ch_id: int, gid: str,
-                           act: str, arg: str, values: list[str]):
-        async with self.store.lock(ch_id):
-            table = self.store.get(ch_id)
-            if table is None or table.game_id != gid:
-                return await reply_ephemeral(interaction, "That button belongs to a game that's over.")
-            try:
-                await self.dispatch(interaction, table, act, arg, values)
-            except GameError as exc:
-                await reply_ephemeral(interaction, f"⚠️ {exc}")
-            except discord.HTTPException:
-                log.exception("Discord error")
-                await reply_ephemeral(interaction, "Discord hiccupped. Try again.")
-            except Exception:  # noqa: BLE001 - never leave a click hanging
-                log.exception("Unexpected error handling %s", act)
-                try:
-                    await reply_ephemeral(interaction, "Something went wrong. The host can use "
-                                          f"`/{COMMAND_GROUP} prompt` to re-post the current step.")
-                except discord.HTTPException:
-                    pass
-
-    async def dispatch(self, interaction: discord.Interaction, table: Table, act: str,
-                       arg: str, values: list[str]):
-        uid = interaction.user.id
-        # ---------------- lobby
-        if act in ("join", "leave", "start", "cancel"):
-            if table.started:
-                raise GameError("The game has already started.")
-            if act == "join":
-                if uid in table.lobby:
-                    raise GameError("You're already in.")
-                if len(table.lobby) >= core.MAX_PLAYERS:
-                    raise GameError("The table is full.")
-                table.lobby.append(uid)
-                table.names[uid] = interaction.user.display_name
-            elif act == "leave":
-                if uid not in table.lobby:
-                    raise GameError("You're not in this game.")
-                table.lobby.remove(uid)
-            elif act == "cancel":
-                if not core.is_moderator(interaction, table):
-                    raise GameError("Only the host can cancel.")
-                self.store.delete(table.channel_id)
-                return await interaction.response.edit_message(content="Game cancelled.",
-                                                               embed=None, view=None)
-            elif act == "start":
-                if not core.is_moderator(interaction, table):
-                    raise GameError("Only the host can start the game.")
-                if len(table.lobby) < core.MIN_PLAYERS:
-                    raise GameError(f"Need at least {core.MIN_PLAYERS} players.")
-                table.game = SecretGovGame(table.lobby)
-                self.store.save(table)
-                await interaction.response.edit_message(view=None)
-                return await self.announce_start(table)
-            self.store.save(table)
-            return await interaction.response.edit_message(embed=self.lobby_embed(table))
-
+    # ================================================================ buttons
+    async def handle_game_component(self, inter, table, act, arg, values):
         g: SecretGovGame = table.game
-        if g is None:
-            raise GameError("The game hasn't started.")
-        if act == "role":
-            if uid not in g.roles:
-                raise GameError("You're not in this game.")
-            return await reply_ephemeral(interaction, self.role_text(table, uid))
-
-        if uid not in g.roles:
-            raise GameError("You're not in this game.")
+        uid = inter.user.id
+        t = self.T(table)
         rtag = f"r{g.round}"
-        events: list[E.Event] = []
         step_before = self.step_key(g)
 
-        if act == "nominate":
-            if arg != rtag:
-                raise GameError("That nomination menu is out of date.")
-            events = g.nominate(uid, int(values[0]))
-            await interaction.response.edit_message(
-                content=f"{table.name(uid)} nominated {table.name(int(values[0]))}.", view=None)
-        elif act == "vote":
-            choice, tag = arg.split("_")
+        def check(tag):
             if tag != rtag:
-                raise GameError("That vote is closed.")
-            events = g.vote(uid, choice == "y")
-            t = self.T(table)
+                raise GameError("That button is out of date.")
+
+        if act == "nominate":
+            check(arg)
+            events = g.nominate(uid, int(values[0]))
+            await inter.response.edit_message(content=f"{table.name(uid)} nominated {table.name(int(values[0]))}.",
+                                              view=None)
+            return events, step_before
+        if act == "vote":
+            choice, tag = arg.split("_")
+            check(tag)
+            events, step_before = await self.record_vote(table, uid, choice == "y")
             if g.phase == E.VOTE:
-                await interaction.response.send_message(
-                    f"You voted **{t['yes'] if choice == 'y' else t['no']}**.", ephemeral=True)
+                await inter.response.send_message(f"You voted **{t['yes'] if choice == 'y' else t['no']}**.",
+                                                  ephemeral=True)
                 try:
-                    await interaction.message.edit(content=self.vote_text(table))
+                    await inter.message.edit(content=self.vote_text(table))
                 except discord.HTTPException:
                     pass
             else:
-                await interaction.response.edit_message(content="🗳️ Voting closed.", view=None)
-        elif act == "hand":
-            if arg != rtag:
-                raise GameError("That hand is out of date.")
-            return await self.show_hand(interaction, table)
-        elif act == "discard":
+                await inter.response.edit_message(content="🗳️ Voting closed.", view=None)
+            return events, step_before
+        if act == "hand":
+            check(arg)
+            await self.show_hand(inter, table)
+            return None
+        if act == "discard":
             i, tag = arg.split("_")
-            if tag != rtag:
-                raise GameError("That hand is out of date.")
+            check(tag)
             discarded = g.pres_hand[int(i)] if g.phase == E.LEG_PRES and int(i) < len(g.pres_hand) else None
             events = g.president_discard(uid, int(i))
-            await interaction.response.edit_message(
+            await inter.response.edit_message(
                 content=f"You discarded {self.policy(table, discarded)} and passed "
                         f"{', '.join(self.policy(table, c) for c in g.chan_hand)} on.", view=None)
-        elif act == "enact":
+            return events, step_before
+        if act == "enact":
             i, tag = arg.split("_")
-            if tag != rtag:
-                raise GameError("That hand is out of date.")
+            check(tag)
             events = g.chancellor_enact(uid, int(i))
-            await interaction.response.edit_message(content="Policy enacted.", view=None)
-        elif act == "veto":
-            if arg != rtag:
-                raise GameError("That hand is out of date.")
+            await inter.response.edit_message(content="Policy enacted.", view=None)
+            return events, step_before
+        if act == "veto":
+            check(arg)
             events = g.propose_veto(uid)
-            await interaction.response.edit_message(content="You proposed a veto.", view=None)
-        elif act == "veto_answer":
+            await inter.response.edit_message(content="You proposed a veto.", view=None)
+            return events, step_before
+        if act == "veto_answer":
             choice, tag = arg.split("_")
-            if tag != rtag:
-                raise GameError("That veto is closed.")
+            check(tag)
             events = g.answer_veto(uid, choice == "y")
-            await interaction.response.edit_message(view=None)
-        elif act == "peek":
-            if arg != rtag:
-                raise GameError("That's out of date.")
+            await inter.response.edit_message(view=None)
+            return events, step_before
+        if act == "peek":
+            check(arg)
             events = g.peek(uid)
             cards = next(e for e in events if e.kind == "peek_result").data["cards"]
-            await interaction.response.send_message(
+            await inter.response.send_message(
                 "Top three policies (top first): " + ", ".join(self.policy(table, c) for c in cards)
-                + f"\n_Saved to `/{COMMAND_GROUP} notes`._", ephemeral=True)
-            await interaction.message.edit(view=None)
-        elif act == "power":
-            if arg != rtag:
-                raise GameError("That menu is out of date.")
+                + f"\n_Saved to `/{self.COMMAND_GROUP} info`._", ephemeral=True)
+            await inter.message.edit(view=None)
+            return events, step_before
+        if act == "power":
+            check(arg)
             target = int(values[0])
             events = g.use_power(uid, target)
             res = [e for e in events if e.kind == "investigate_result"]
             if res:
-                party = self.T(table)[res[0].data["party"] + "_party"]
-                await interaction.response.send_message(
-                    f"🔍 {table.name(target)} belongs to the **{party}s**.\n"
-                    f"_Saved to `/{COMMAND_GROUP} notes`. You may share this or lie about it._",
-                    ephemeral=True)
-                await interaction.message.edit(view=None)
+                party = t[res[0].data["party"] + "_party"]
+                await inter.response.send_message(
+                    f"🔍 {table.name(target)} belongs to the **{party}s**.\n_Saved to "
+                    f"`/{self.COMMAND_GROUP} info`. You may share this or lie about it._", ephemeral=True)
+                await inter.message.edit(view=None)
             else:
-                await interaction.response.edit_message(view=None)
-        else:
-            raise GameError("Unknown action.")
+                await inter.response.edit_message(view=None)
+            return events, step_before
+        raise GameError("Unknown action.")
 
-        self.store.save(table)
-        await self.narrate(table, events)
-        if g.phase != E.OVER and self.step_key(g) != step_before:
-            await self.post_prompt(table)
-            self.store.save(table)
-
-    @staticmethod
-    def step_key(g: SecretGovGame):
-        """Changes whenever someone new needs to be prompted."""
-        return (g.phase, g.round, g.president, g.pending_power)
-
-    async def show_hand(self, interaction: discord.Interaction, table: Table):
+    async def show_hand(self, inter, table: Table):
         g: SecretGovGame = table.game
-        uid = interaction.user.id
-        t = self.T(table)
-        rtag = f"r{g.round}"
+        uid, t, rtag = inter.user.id, self.T(table), f"r{g.round}"
         if g.phase == E.LEG_PRES and uid == g.president:
             items = [self.ui.button(table, f"Discard {t[c + '_policy']}", "discard", f"{i}_{rtag}",
                                     emoji=t[c + "_emoji"]) for i, c in enumerate(g.pres_hand)]
-            await interaction.response.send_message(
+            await inter.response.send_message(
                 "Your hand: " + ", ".join(self.policy(table, c) for c in g.pres_hand)
-                + "\nChoose one to **discard**. The other two go to the "
-                + t["chancellor"] + ".", view=self.ui.view(*items), ephemeral=True)
+                + f"\nChoose one to **discard**. The other two go to the {t['chancellor']}.",
+                view=self.ui.view(*items), ephemeral=True)
         elif g.phase == E.LEG_CHAN and uid == g.chancellor:
             items = [self.ui.button(table, f"Enact {t[c + '_policy']}", "enact", f"{i}_{rtag}",
                                     emoji=t[c + "_emoji"], style=discord.ButtonStyle.primary)
                      for i, c in enumerate(g.chan_hand)]
             if g.veto_available():
-                items.append(self.ui.button(table, "Propose veto", "veto", rtag,
-                                            discord.ButtonStyle.danger, "🛑"))
-            await interaction.response.send_message(
-                "Your hand: " + ", ".join(self.policy(table, c) for c in g.chan_hand)
-                + "\nChoose one to **enact**.", view=self.ui.view(*items), ephemeral=True)
+                items.append(self.ui.button(table, "Propose veto", "veto", rtag, discord.ButtonStyle.danger, "🛑"))
+            await inter.response.send_message(
+                "Your hand: " + ", ".join(self.policy(table, c) for c in g.chan_hand) + "\nChoose one to **enact**.",
+                view=self.ui.view(*items), ephemeral=True)
         else:
             raise GameError("You don't have a hand right now.")
 
-    # ------------------------------------------------------------ start
-    def lobby_embed(self, table: Table) -> discord.Embed:
-        t = self.T(table)
-        return core.lobby_embed(table, f"🏛️ {t['title']} — lobby", t["blurb"],
-                                extra=f"Theme: `{table.theme}`")
+    # ================================================================ claims & stats
+    def legislative_governments(self, table: Table) -> list[dict]:
+        return [h for h in table.game.history
+                if not h.get("chaos") and (h.get("policy") or h.get("vetoed"))]
 
-    def lobby_view(self, table: Table) -> discord.ui.View:
-        ui = self.ui
-        return ui.view(ui.button(table, "Join", "join", style=discord.ButtonStyle.success),
-                       ui.button(table, "Leave", "leave"),
-                       ui.button(table, "Start", "start", style=discord.ButtonStyle.primary),
-                       ui.button(table, "Cancel", "cancel", style=discord.ButtonStyle.danger))
-
-    async def announce_start(self, table: Table):
-        g: SecretGovGame = table.game
-        t = self.T(table)
-        ch = await self.channel(table)
-        n_blue, n_red = E.ROLE_COUNTS[g.n_players]
-        boss_note = (f"{t['boss_role']} knows the {t['red_party']}"
-                     if g.n_players <= 6 else f"{t['boss_role']} does not know the {t['red_party']}s")
-        await ch.send(
-            f"# 🏛️ {t['title']} begins!\n"
-            f"{' '.join(mention(p) for p in g.seats)}\n"
-            f"{g.n_players} players: {n_blue} {t['blue_role']}s, {n_red} {t['red_role']}"
-            f"{'s' if n_red > 1 else ''} and {t['boss_role']}. The {t['red_party']}s know each "
-            f"other; {boss_note}.\n**Everyone: press the button to see your secret role.**",
-            view=self.ui.view(self.ui.button(table, "See my role", "role",
-                                             style=discord.ButtonStyle.primary, emoji="🎭")),
-            embed=self.board_embed(table))
-        await self.post_prompt(table)
-        self.store.save(table)
-
-    # ------------------------------------------------------------ commands
-    group = app_commands.Group(name=COMMAND_GROUP, description="Hidden-government social deduction game")
-
-    async def theme_autocomplete(self, interaction: discord.Interaction, current: str):
-        return [app_commands.Choice(name=f"{k} — {v['title']}"[:100], value=k)
-                for k, v in self.themes.items() if current.lower() in k.lower()][:25]
-
-    @group.command(name="new", description="Open a lobby in this channel")
-    @app_commands.describe(theme="Name set to use (default: council)")
-    @app_commands.autocomplete(theme=theme_autocomplete)
-    async def new(self, interaction: discord.Interaction, theme: Optional[str] = None):
-        if interaction.guild is None:
-            return await reply_ephemeral(interaction, "Start games in a server channel.")
-        theme = theme or DEFAULT_THEME
-        if theme not in self.themes:
-            return await reply_ephemeral(interaction, f"Unknown theme `{theme}`.")
-        async with self.store.lock(interaction.channel_id):
-            if self.store.get(interaction.channel_id):
-                return await reply_ephemeral(interaction, "There's already a game in this channel. "
-                                             f"A moderator can use `/{COMMAND_GROUP} end`.")
-            table = Table(channel_id=interaction.channel_id, guild_id=interaction.guild_id,
-                          host_id=interaction.user.id, theme=theme)
-            table.lobby.append(interaction.user.id)
-            table.names[interaction.user.id] = interaction.user.display_name
-            self.store.save(table)
-            await interaction.response.send_message(embed=self.lobby_embed(table),
-                                                    view=self.lobby_view(table))
-
-    @group.command(name="role", description="See your secret role (only you can see it)")
-    async def role(self, interaction: discord.Interaction):
-        table = self.store.get(interaction.channel_id)
-        if not table or not table.started or interaction.user.id not in table.game.roles:
-            return await reply_ephemeral(interaction, "You're not in a running game in this channel.")
-        await reply_ephemeral(interaction, self.role_text(table, interaction.user.id))
-
-    @group.command(name="notes", description="Your private info: inspections and peeks")
-    async def notes(self, interaction: discord.Interaction):
-        table = self.store.get(interaction.channel_id)
-        if not table or not table.started or interaction.user.id not in table.game.roles:
-            return await reply_ephemeral(interaction, "You're not in a running game in this channel.")
-        await reply_ephemeral(interaction, self.notes_text(table, interaction.user.id))
-
-    @group.command(name="board", description="Show the board and seating")
-    async def board(self, interaction: discord.Interaction):
-        table = self.store.get(interaction.channel_id)
-        if not table or not table.started:
-            return await reply_ephemeral(interaction, "No running game in this channel.")
-        await interaction.response.send_message(embed=self.board_embed(table))
-
-    @group.command(name="history", description="Every government so far")
-    async def history(self, interaction: discord.Interaction):
-        table = self.store.get(interaction.channel_id)
-        if not table or not table.started:
-            return await reply_ephemeral(interaction, "No running game in this channel.")
-        t = self.T(table)
+    def claims_board(self, table: Table, history: bool = False) -> str:
+        g, t = table.game, self.T(table)
+        ini = self.initials(table)
         rows = []
-        for h in table.game.history:
-            if h.get("chaos"):
-                rows.append(f"R{h['round']}: chaos → {self.policy(table, h['policy'])}")
-                continue
-            gov = f"{table.name(h['president'])} + {table.name(h['chancellor'])}"
-            if h.get("rejected"):
-                rows.append(f"R{h['round']}: {gov} — rejected")
-            elif h.get("vetoed"):
-                rows.append(f"R{h['round']}: {gov} — vetoed")
-            else:
-                rows.append(f"R{h['round']}: {gov} → {self.policy(table, h['policy'])}")
-        await reply_ephemeral(interaction, "\n".join(rows[-40:]) or "Nothing yet.")
+        for h in self.legislative_governments(table):
+            r = h["round"]
+            pc = table.claims.get(f"gov:{r}:{h['president']}")
+            cc = table.claims.get(f"gov:{r}:{h['chancellor']}")
+            outcome = (f"enacted {self.policy(table, h['policy'])}" if h.get("policy") else "vetoed")
+            line = (f"**R{r}** {table.name(h['president'])} → {table.name(h['chancellor'])} ({outcome}): "
+                    f"{t['president']} {pc['cards'] if pc else '—'}, {t['chancellor']} {cc['cards'] if cc else '—'}")
+            flags = []
+            if pc and cc and not passable(pc["cards"], cc["cards"]):
+                flags.append("claims conflict")
+            if cc and h.get("policy") and ini[h["policy"]] not in cc["cards"]:
+                flags.append(f"{t['chancellor']}'s claim doesn't include the enacted policy")
+            if pc and h.get("policy") and ini[h["policy"]] not in pc["cards"]:
+                flags.append(f"{t['president']}'s claim doesn't include the enacted policy")
+            if flags:
+                line += "  ⚠️ " + "; ".join(flags)
+            rows.append(line)
+        public_inspections = {(e["president"], e["target"]) for e in table.options.get("inspections", [])}
+        for key, c in table.claims.items():
+            if key.startswith("inv:"):
+                party = t[c["result"] + "_party"]
+                line = f"🔍 {table.name(c['uid'])} says {table.name(c['target'])} is **{party}**"
+                if (c["uid"], c["target"]) not in public_inspections:
+                    line += "  ⚠️ no public record of that inspection"
+                rows.append(line)
+            elif key.startswith("peek:"):
+                line = f"👁️ {table.name(c['uid'])} says the peek showed {c['cards']}"
+                if c["uid"] not in table.options.get("peekers", []):
+                    line += "  ⚠️ no public record of a peek by them"
+                rows.append(line)
+            elif key.startswith("note:"):
+                rows.append(f"📝 {table.name(c['uid'])}: {c['text']}")
+        legend = f"Letters: {ini['blue']} = {t['blue_policy']}, {ini['red']} = {t['red_policy']}. Claims are not checked against the real cards."
+        out = "\n".join(rows) or "No claims yet."
+        if history and table.claim_log:
+            out += "\n\n**Claim history**\n" + "\n".join(
+                f"{timeparse.stamp(c['t'], 't')} {table.name(c['uid'])}: {c['text']}" for c in table.claim_log[-30:])
+        return out + "\n_" + legend + "_"
 
-    @group.command(name="prompt", description="Re-post the current 'whose turn' message")
-    async def prompt(self, interaction: discord.Interaction):
-        table = self.store.get(interaction.channel_id)
-        if not table or not table.started:
-            return await reply_ephemeral(interaction, "No running game in this channel.")
-        await interaction.response.send_message("Re-posting the current step…", ephemeral=True)
-        await self.post_prompt(table)
-        self.store.save(table)
+    def vote_stats(self, table: Table, full: bool) -> str:
+        g, t = table.game, self.T(table)
+        rows = []
+        for p in g.seats:
+            ja = nein = ja_red = ja_blue = ja_veto = ja_team = elections = 0
+            for h in g.history:
+                if "votes" not in h or p not in h["votes"]:
+                    continue
+                elections += 1
+                v = h["votes"][p]
+                if v:
+                    ja += 1
+                    if h.get("policy") == "red":
+                        ja_red += 1
+                    elif h.get("policy") == "blue":
+                        ja_blue += 1
+                    elif h.get("vetoed"):
+                        ja_veto += 1
+                    if full and any(g.roles.get(x) != "blue" for x in (h["president"], h["chancellor"])):
+                        ja_team += 1
+                else:
+                    nein += 1
+            pct = f"{100 * ja_red / (ja_red + ja_blue):.0f}%" if ja_red + ja_blue else "—"
+            line = (f"**{table.name(p)}** — {t['yes']} {ja} · {t['no']} {nein} · {t['yes']} on "
+                    f"{t['blue_policy']} {ja_blue} / {t['red_policy']} {ja_red} / vetoed {ja_veto} · "
+                    f"{t['red_policy']} share {pct}")
+            if full:
+                line += f" · {t['yes']} on governments with a {t['red_party']} member: {ja_team}"
+                line += f"  _({self.role_name(table, g.roles[p])})_"
+            rows.append(line)
+        head = ("Votes on every government. 'Share' = enacted " + t["red_policy"] + " ÷ all enacted, among "
+                "governments the player voted " + t["yes"] + " on.")
+        if not full:
+            head += " Only public results are used while the game runs."
+        return head + "\n" + "\n".join(rows)
 
-    @group.command(name="rules", description="How to play")
-    async def rules(self, interaction: discord.Interaction):
-        table = self.store.get(interaction.channel_id)
-        t = self.T(table) if table else self.themes[DEFAULT_THEME]
-        await reply_ephemeral(interaction, rules_text(t))
+    async def table_or_last(self, inter) -> Table:
+        """The running game here, or the last finished one (for stats, votes and claims)."""
+        t = self.table_in_channel(inter.channel_id)
+        if t and t.started:
+            return t
+        data = await self.store.last_game_in_channel(self.GAME_KEY, inter.channel_id)
+        if data and data.get("game"):
+            return Table.from_dict(data, self.ENGINE)
+        raise GameError("No game has been played in this channel yet.")
 
-    @group.command(name="replace", description="(Host) Put a new person into someone's seat")
-    async def replace(self, interaction: discord.Interaction, old: discord.Member, new: discord.Member):
-        async with self.store.lock(interaction.channel_id):
-            table = self.store.get(interaction.channel_id)
-            if not table or not table.started:
-                return await reply_ephemeral(interaction, "No running game in this channel.")
-            if not core.is_moderator(interaction, table):
-                return await reply_ephemeral(interaction, "Only the host or a moderator can do that.")
-            try:
-                table.game.replace_player(old.id, new.id)
-            except GameError as exc:
-                return await reply_ephemeral(interaction, f"⚠️ {exc}")
-            table.names[new.id] = new.display_name
-            self.store.save(table)
-            await interaction.response.send_message(
-                f"🔁 {mention(new.id)} replaces {table.name(old.id)}. {mention(new.id)}, use "
-                f"`/{COMMAND_GROUP} role` and `/{COMMAND_GROUP} notes` to catch up.")
+    async def apply_events(self, table: Table, events: list, step_before, actor=None):
+        # remember public inspections and peeks for the claims board
+        for ev in events:
+            if ev.kind == "investigated":
+                table.options.setdefault("inspections", []).append(
+                    {"president": ev.data["president"], "target": ev.data["target"]})
+            elif ev.kind == "peek_done":
+                table.options.setdefault("peekers", []).append(ev.data["president"])
+        await super().apply_events(table, events, step_before, actor)
 
-    @group.command(name="end", description="(Host) End the game in this channel")
-    async def end(self, interaction: discord.Interaction):
-        async with self.store.lock(interaction.channel_id):
-            table = self.store.get(interaction.channel_id)
-            if not table:
-                return await reply_ephemeral(interaction, "No game in this channel.")
-            if not core.is_moderator(interaction, table):
-                return await reply_ephemeral(interaction, "Only the host or a moderator can do that.")
-            reveal = ""
-            if table.started:
-                reveal = "\n" + "\n".join(f"• {table.name(p)} — {self.role_name(table, r)}"
-                                          for p, r in table.game.roles.items())
-            self.store.delete(interaction.channel_id)
-            await interaction.response.send_message("Game ended by the host." + reveal)
+    # ================================================================ extra commands
+    def add_game_commands(self, group: app_commands.Group, host: app_commands.Group):
+        cog = self
+        G = self.COMMAND_GROUP
+
+        @group.command(name="history", description="Every government so far")
+        async def history(inter: discord.Interaction):
+            async with Guard(inter):
+                table = await cog.table_or_last(inter)
+                rows = []
+                for h in table.game.history:
+                    if h.get("chaos"):
+                        rows.append(f"R{h['round']}: chaos → {cog.policy(table, h['policy'])}")
+                        continue
+                    if h.get("skipped"):
+                        rows.append(f"R{h['round']}: {table.name(h['president'])} didn't nominate in time")
+                        continue
+                    gov = f"{table.name(h['president'])} + {table.name(h['chancellor'])}"
+                    yes = sum(1 for v in h.get("votes", {}).values() if v)
+                    tally = f" ({yes}/{len(h.get('votes', {}))})" if h.get("votes") else ""
+                    if h.get("rejected"):
+                        rows.append(f"R{h['round']}: {gov} — rejected{tally}")
+                    elif h.get("vetoed"):
+                        rows.append(f"R{h['round']}: {gov}{tally} — vetoed")
+                    elif h.get("boss_elected"):
+                        rows.append(f"R{h['round']}: {gov}{tally} — elected (game over)")
+                    else:
+                        rows.append(f"R{h['round']}: {gov}{tally} → {cog.policy(table, h['policy'])}")
+                await reply_ephemeral(inter, "\n".join(rows[-40:]) or "Nothing yet.")
+
+        @group.command(name="votes", description="How everyone voted on a government, or every vote in order")
+        @app_commands.describe(round="Round number (default: the latest vote)",
+                               history="List every vote and change in order, with times")
+        async def votes(inter: discord.Interaction, round: Optional[int] = None, history: bool = False):
+            async with Guard(inter):
+                table = await cog.table_or_last(inter)
+                t = cog.T(table)
+                voted = [h for h in table.game.history if h.get("votes")]
+                if not voted:
+                    raise GameError("No vote has finished yet.")
+                h = next((x for x in voted if x["round"] == round), None) if round else voted[-1]
+                if h is None:
+                    raise GameError("No finished vote in that round.")
+                ys = [table.name(p) for p, v in h["votes"].items() if v]
+                ns = [table.name(p) for p, v in h["votes"].items() if not v]
+                out = (f"**Round {h['round']}**: {table.name(h['president'])} + {table.name(h['chancellor'])}\n"
+                       f"{t['yes']} ({len(ys)}): {', '.join(ys) or '—'}\n{t['no']} ({len(ns)}): {', '.join(ns) or '—'}")
+                if history:
+                    log_ = [v for v in table.vote_log if v["step"] == f"r{h['round']}"]
+                    out += "\n\n" + ("\n".join(
+                        f"{timeparse.stamp(v['t'], 'T')} {table.name(v['voter'])} → "
+                        f"{t['yes'] if v['yes'] else t['no']}{' (changed)' if v['changed'] else ''}"
+                        for v in log_) or "_No button or typed votes recorded (missing votes were filled in "
+                                           "when time ran out)._")
+                await reply_ephemeral(inter, out)
+
+        @group.command(name="votestats", description="Each player's votes against what got enacted")
+        @app_commands.describe(private="Hosts: send privately (default) or post publicly")
+        async def votestats(inter: discord.Interaction, private: bool = True):
+            async with Guard(inter):
+                table = await cog.table_or_last(inter)
+                full = not table.active
+                if table.active and not table.hosts_play() and table.is_host(inter.user.id):
+                    full = True   # a non-playing host may see alignment-based stats
+                text = cog.vote_stats(table, full)
+                if full and table.active and not private:
+                    text = cog.vote_stats(table, False)
+                if private:
+                    await reply_ephemeral(inter, text[:1990])
+                else:
+                    await inter.response.send_message(text[:1990], allowed_mentions=NO_MENTIONS)
+
+        @group.command(name="claim", description="Publicly claim your cards, an inspection, a peek, or a note")
+        @app_commands.describe(cards="Cards you say you had, e.g. RRD (3 as the leader, 2 as the second)",
+                               round="Which government (default: your latest one)",
+                               inspected="Who you say you inspected", result="What you say they are",
+                               peek="The top three you say you saw", note="Any other claim")
+        @app_commands.choices(result=[app_commands.Choice(name="Majority party", value="blue"),
+                                      app_commands.Choice(name="Hidden party", value="red")])
+        async def claim(inter: discord.Interaction, cards: Optional[str] = None, round: Optional[int] = None,
+                        inspected: Optional[discord.Member] = None, result: Optional[str] = None,
+                        peek: Optional[str] = None, note: Optional[app_commands.Range[str, 1, 300]] = None):
+            async with Guard(inter):
+                table = cog.running(inter, need_player=True)
+                uid = inter.user.id
+                ini = cog.initials(table)
+                letters = set(ini.values())
+                said = []
+                async with cog.lock(table):
+                    if cards:
+                        cards = cards.upper().replace(" ", "")
+                        if not cards or set(cards) - letters:
+                            raise GameError(f"Use only {ini['blue']} and {ini['red']} for cards.")
+                        govs = [h for h in cog.legislative_governments(table)
+                                if uid in (h["president"], h["chancellor"]) and (round is None or h["round"] == round)]
+                        if not govs:
+                            raise GameError("You haven't been in a government that drew cards"
+                                            + (" in that round." if round else "."))
+                        h = govs[-1]
+                        seat = "president" if h["president"] == uid else "chancellor"
+                        need = 3 if seat == "president" else 2
+                        if len(cards) != need:
+                            raise GameError(f"As {cog.T(table)[seat]} in round {h['round']} you'd claim {need} cards.")
+                        table.claims[f"gov:{h['round']}:{uid}"] = {"round": h["round"], "uid": uid,
+                                                                   "seat": seat, "cards": cards}
+                        said.append(f"R{h['round']} cards: **{cards}**")
+                    if inspected or result:
+                        if not (inspected and result):
+                            raise GameError("Give both who you inspected and the result.")
+                        table.claims[f"inv:{uid}:{inspected.id}"] = {"uid": uid, "target": inspected.id,
+                                                                     "result": result}
+                        said.append(f"{table.name(inspected.id)} is **{cog.T(table)[result + '_party']}**")
+                    if peek:
+                        peek = peek.upper().replace(" ", "")
+                        if len(peek) != 3 or set(peek) - letters:
+                            raise GameError(f"A peek claim is three letters of {ini['blue']}/{ini['red']}.")
+                        table.claims[f"peek:{uid}"] = {"uid": uid, "cards": peek}
+                        said.append(f"peek showed **{peek}**")
+                    if note:
+                        table.claims[f"note:{uid}"] = {"uid": uid, "text": note}
+                        said.append(f"note: {note}")
+                    if not said:
+                        raise GameError("Claim something: cards, an inspection, a peek or a note.")
+                    table.claim_log.append({"t": time.time(), "uid": uid, "text": "; ".join(said)})
+                    await cog.save(table)
+                await inter.response.send_message(f"📣 **{inter.user.display_name}** claims " + "; ".join(said),
+                                                  allowed_mentions=NO_MENTIONS)
+
+        @group.command(name="unclaim", description="Withdraw all your claims")
+        async def unclaim(inter: discord.Interaction):
+            async with Guard(inter):
+                table = cog.running(inter, need_player=True)
+                uid = inter.user.id
+                async with cog.lock(table):
+                    mine = [k for k, c in table.claims.items() if c.get("uid") == uid]
+                    if not mine:
+                        raise GameError("You have no claims to withdraw.")
+                    for k in mine:
+                        table.claims.pop(k)
+                    table.claim_log.append({"t": time.time(), "uid": uid, "text": "withdrew all claims"})
+                    await cog.save(table)
+                await inter.response.send_message(f"↩️ **{inter.user.display_name}** withdrew their claims.",
+                                                  allowed_mentions=NO_MENTIONS)
+
+        @group.command(name="claims", description="The claims board, with conflicts flagged")
+        @app_commands.describe(history="Also list every claim change in order")
+        async def claims(inter: discord.Interaction, history: bool = False):
+            async with Guard(inter):
+                table = await cog.table_or_last(inter)
+                await reply_ephemeral(inter, cog.claims_board(table, history)[:1990])
+
+        @host.command(name="modkill", description="Remove an inactive or rule-breaking player (between governments)")
+        async def h_modkill(inter: discord.Interaction, player: discord.Member, reason: Optional[str] = None):
+            async with Guard(inter):
+                table = cog.running(inter)
+                await cog.require_host(inter, table)
+                await inter.response.defer(ephemeral=True)
+                async with cog.lock(table):
+                    step_before = cog.step_key(table.game)
+                    events = table.game.modkill(player.id)
+                    if reason:
+                        await cog.post(table, f"Reason given: {reason}", allowed_mentions=NO_MENTIONS)
+                    await cog.apply_events(table, events, step_before)
+                    if step_before == cog.step_key(table.game):
+                        await cog.post_prompt(table)   # eligible nominees changed
+                await inter.followup.send("Removed.", ephemeral=True)
+
+
+def passable(pres: str, chan: str) -> bool:
+    """Could the president's 3 cards, minus one, be the chancellor's 2 (as multisets)?"""
+    if len(pres) != 3 or len(chan) != 2:
+        return True
+    p, c = Counter(pres), Counter(chan)
+    return all(p[k] >= v for k, v in c.items())
 
 
 def rules_text(t: dict) -> str:
@@ -604,10 +759,9 @@ def rules_text(t: dict) -> str:
 2. Everyone votes {t['yes']} or {t['no']}. A strict majority elects the pair. Three failed governments in a row force the top policy into effect.
 3. The {P} draws 3 policies, discards 1 secretly, and passes 2. The {C} enacts 1. Table talk is allowed, lying is allowed, showing your hand is not.
 
-**Powers.** Some {rp} policies give the {P} a power: inspect a player's team, look at the top 3 policies, choose the next {P}, or {t['kill_verb']} a player. The board shows which slots carry powers for your player count. After 5 {rp} policies the {C} may propose a veto; if the {P} agrees, both cards are discarded and it counts as a failed government.
+**Powers.** Some {rp} policies give the {P} a power: inspect a player's team, look at the top 3 policies, choose the next {P}, or {t['kill_verb']} a player. After 5 {rp} policies the {C} may propose a veto; if the {P} agrees, both cards are discarded and it counts as a failed government.
 
-The deck has 6 {bp} and 11 {rp} policies.
-Commands: `/{COMMAND_GROUP} role`, `notes`, `board`, `history`, `prompt`, `replace`, `end`."""
+The deck has 6 {bp} and 11 {rp} policies. `/gov claim` records what you say you drew; `/gov claims` flags claims that can't both be true."""
     if t.get("attribution"):
         text += f"\n\n_{t['attribution']}_"
     text += ("\n\n_Rules adapted from Secret Hitler (Goat, Wolf, & Cabbage), CC BY-NC-SA 4.0: "
@@ -616,5 +770,5 @@ Commands: `/{COMMAND_GROUP} role`, `notes`, `board`, `history`, `prompt`, `repla
     return text
 
 
-async def setup(bot: commands.Bot):
+async def setup(bot):
     await bot.add_cog(SecretGovCog(bot))

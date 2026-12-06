@@ -166,3 +166,46 @@ def test_assassin_hit_and_miss():
         target = oracle if hit else next(p for p in g.assassin_choices() if p != oracle)
         g.assassinate(g.assassin(), target)
         assert g.winner == ("evil" if hit else "good")
+
+
+import json
+
+
+def roundtrip(g):
+    return QuestGame.from_dict(json.loads(json.dumps(g.to_dict())))
+
+
+@pytest.mark.parametrize("n", [5, 7, 10])
+def test_timeout_only_games_finish(n):
+    for seed in range(60):
+        g = QuestGame(list(range(1, n + 1)), specials=["oracle", "warden", "mimic"] if n >= 7 else ["oracle"],
+                      seer_token=True, rng=random.Random(seed))
+        for _ in range(300):
+            if g.phase == E.OVER:
+                break
+            g.timeout()
+            g = roundtrip(g)
+        assert g.phase == E.OVER
+        # proposals that time out count as rejected teams, so evil eventually wins by rejects
+        assert g.winner == "evil" and g.win_reason == "rejects"
+
+
+def test_vote_and_quest_timeouts():
+    g = QuestGame(list(range(1, 6)), specials=["oracle"], rng=random.Random(3))
+    g.propose(g.leader, g.seats[:2])
+    for p in g.seats[:3]:
+        g.vote(p, True)
+    g.timeout()                       # 3 yes of 5 -> approved; missing counted as reject
+    assert g.phase == E.QUEST
+    g.timeout()                       # missing cards count as success
+    assert g.results[0] is True
+
+
+def test_quest_roundtrip_identical():
+    g = QuestGame(list(range(1, 9)), specials=["oracle", "warden", "mimic", "phantom"], seer_token=True,
+                  rng=random.Random(5))
+    g.propose(g.leader, g.seats[:3])
+    for p in g.seats[:5]:
+        g.vote(p, True)
+    h = roundtrip(g)
+    assert h.to_dict() == g.to_dict()

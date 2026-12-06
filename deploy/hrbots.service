@@ -1,20 +1,22 @@
-# systemd unit for the bot (runs both games).
-#   sudo cp deploy/hrbots.service /etc/systemd/system/
-#   sudo systemctl daemon-reload && sudo systemctl enable --now hrbots
-# Reads its token from /etc/hrbots/hrbots.env
 [Unit]
-Description=Hidden-role social deduction Discord bot
+Description=Hidden-role social deduction Discord bot (both games)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=modfather
-WorkingDirectory=/opt/hidden-role-bots
-EnvironmentFile=/etc/hrbots/hrbots.env
-ExecStart=/opt/hidden-role-bots/.venv/bin/python -m hrbots
+User=hrbots
+WorkingDirectory=/opt/hrbots/app
+Environment=HRBOTS_ENV=/opt/hrbots/app/.env
+ExecStart=/opt/hrbots/venv/bin/python -m hrbots
 Restart=on-failure
 RestartSec=5
+# hardening (same as The Modfather)
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/hrbots/data
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target

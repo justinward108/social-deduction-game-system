@@ -1,18 +1,13 @@
-"""Shared Discord plumbing for both games.
+"""Shared plumbing for both games: themes, the saved game record, routed buttons, helpers.
 
-* One game ("table") per channel.
-* Every button/select has a custom_id of the form  prefix:channel:gameid:action:arg
-  and is handled through discord.py DynamicItems, so buttons keep working after
-  the bot restarts.
-* Table state is pickled to disk after every change and reloaded at startup.
+* Every button/select has a custom_id  prefix:channel:gameid:action:arg  and is handled
+  through discord.py DynamicItems, so buttons keep working after a restart.
+* A game ("table") is saved to SQLite as JSON after every change (see store.py).
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-import os
-import pickle
 import re
 import secrets
 import time
@@ -22,14 +17,16 @@ from typing import Any, Awaitable, Callable, Optional
 
 import discord
 
+from .errors import GameError  # noqa: F401  (re-exported)
+
 log = logging.getLogger("hrbots")
 
 ROOT = Path(__file__).resolve().parent.parent
 THEME_DIR = ROOT / "themes"
-DATA_DIR = Path(os.environ.get("HRBOTS_DATA", ROOT / "data"))
 
 MIN_PLAYERS = 5
 MAX_PLAYERS = 10
+MAJORITY, HIDDEN = "majority", "hidden"   # the two teams, in neutral words
 
 
 # ---------------------------------------------------------------- themes
@@ -37,8 +34,7 @@ def load_themes(game: str) -> dict[str, dict]:
     out = {}
     for path in sorted((THEME_DIR / game).glob("*.json")):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            out[path.stem] = data
+            out[path.stem] = json.loads(path.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
             log.exception("Bad theme file %s", path)
     if not out:
@@ -46,21 +42,73 @@ def load_themes(game: str) -> dict[str, dict]:
     return out
 
 
-# ---------------------------------------------------------------- tables
+# ---------------------------------------------------------------- settings
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "timing": "live",        # "live" (no deadlines) or "deadline" (every step has one)
+    "step_hours": 24.0,      # default deadline length for each step
+    "clock": "",             # move default deadlines to a clock time, e.g. "20:00"
+    "reminders": "6,1",      # reminder hours before a deadline
+    "on_timeout": "auto",    # "auto" = apply the default action; "host" = tell the host and wait
+    "team_chat": True,       # private chat for the hidden team (minus whoever lacks the knowledge)
+    "dead_chat": True,       # chat for eliminated players (only games where players die)
+    "player_rooms": False,   # a private player–host room per player
+    "dm_private": True,      # DM copies of roles and private results
+    "text_votes": True,      # typed votes in the game channel (needs TEXT_VOTES=true on the bot)
+}
+
+SETTING_HELP = {
+    "timing": "live or deadline",
+    "step_hours": "default hours per step",
+    "clock": "move deadlines to this clock time (e.g. 20:00), blank for none",
+    "reminders": "hours before a deadline, comma separated",
+    "on_timeout": "auto (default action) or host (wait for the host)",
+    "team_chat": "private hidden-team chat",
+    "dead_chat": "chat for eliminated players",
+    "player_rooms": "a private room per player",
+    "dm_private": "DM copies of roles and results",
+    "text_votes": "typed votes in the channel",
+}
+
+
+# ---------------------------------------------------------------- the saved game record
 @dataclass
 class Table:
-    channel_id: int
+    kind: str
     guild_id: int
+    channel_id: int
     host_id: int
     theme: str
-    game_id: str = field(default_factory=lambda: secrets.token_hex(3))
-    lobby: list[int] = field(default_factory=list)     # player ids in join order
+    id: str = field(default_factory=lambda: secrets.token_hex(4))
+    cohosts: list[int] = field(default_factory=list)
+    former_hosts: list[int] = field(default_factory=list)
+    assistants: list[dict] = field(default_factory=list)   # {user_id, scope, target}
+    lobby: list[int] = field(default_factory=list)
     names: dict[int, str] = field(default_factory=dict)
-    options: dict[str, Any] = field(default_factory=dict)
-    game: Any = None                                   # engine object once started
-    msgs: dict[str, int] = field(default_factory=dict)  # named message ids we edit later
+    subs: list[int] = field(default_factory=list)
+    max_players: Optional[int] = None
+    needs_replacement: list[int] = field(default_factory=list)
+    team_history: dict[int, list[str]] = field(default_factory=dict)  # user -> teams held
+    ever_played: list[int] = field(default_factory=list)
+    settings: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_SETTINGS))
+    options: dict[str, Any] = field(default_factory=dict)  # game-specific setup
+    game: Any = None
+    msgs: dict[str, int] = field(default_factory=dict)
+    channels: dict[str, int] = field(default_factory=dict)
+    role_ids: dict[str, int] = field(default_factory=dict)
+    channel_snapshot: Optional[list] = None
+    host_room_secret: bool = False
+    deadline: Optional[float] = None
+    deadline_step: Optional[list] = None
+    reminders_sent: list = field(default_factory=list)
+    vote_log: list[dict] = field(default_factory=list)
+    claims: dict[str, Any] = field(default_factory=dict)   # game-specific claim records
+    claim_log: list[dict] = field(default_factory=list)
     created: float = field(default_factory=time.time)
+    ended: Optional[float] = None
+    result: Optional[str] = None
+    active: bool = True
 
+    # ------------------------------------------------------------ helpers
     @property
     def started(self) -> bool:
         return self.game is not None
@@ -70,37 +118,40 @@ class Table:
             return "—"
         return self.names.get(pid, f"Player {pid}")
 
+    def host_ids(self) -> set[int]:
+        return {self.host_id, *self.cohosts}
 
-class TableStore:
-    def __init__(self, game_key: str):
-        self.dir = DATA_DIR / game_key
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self.tables: dict[int, Table] = {}
-        self.locks: dict[int, asyncio.Lock] = {}
-        for path in self.dir.glob("*.pkl"):
-            try:
-                with path.open("rb") as fh:
-                    t: Table = pickle.load(fh)
-                self.tables[t.channel_id] = t
-            except Exception:  # noqa: BLE001
-                log.exception("Could not load %s", path)
+    def is_host(self, uid: int) -> bool:
+        return uid in self.host_ids()
 
-    def lock(self, channel_id: int) -> asyncio.Lock:
-        return self.locks.setdefault(channel_id, asyncio.Lock())
+    def setting(self, key: str):
+        return self.settings.get(key, DEFAULT_SETTINGS[key])
 
-    def get(self, channel_id: int) -> Optional[Table]:
-        return self.tables.get(channel_id)
+    def in_game(self, uid: int) -> bool:
+        return bool(self.game is not None and uid in self.game.roles)
 
-    def save(self, table: Table):
-        self.tables[table.channel_id] = table
-        tmp = self.dir / f"{table.channel_id}.tmp"
-        with tmp.open("wb") as fh:
-            pickle.dump(table, fh)
-        tmp.replace(self.dir / f"{table.channel_id}.pkl")
+    def hosts_play(self) -> bool:
+        """True if any host or GM-scope assistant is (or was) a player in this game."""
+        people = self.host_ids() | {a["user_id"] for a in self.assistants if a["scope"] == "gm"}
+        played = set(self.ever_played) | set(self.lobby)
+        return bool(people & played)
 
-    def delete(self, channel_id: int):
-        self.tables.pop(channel_id, None)
-        (self.dir / f"{channel_id}.pkl").unlink(missing_ok=True)
+    # ------------------------------------------------------------ JSON
+    def to_dict(self) -> dict:
+        d = {k: getattr(self, k) for k in self.__dataclass_fields__ if k != "game"}
+        d["game"] = self.game.to_dict() if self.game is not None else None
+        return json.loads(json.dumps(d))  # normalise int keys to strings
+
+    @classmethod
+    def from_dict(cls, d: dict, engine_cls) -> "Table":
+        d = dict(d)
+        game = d.pop("game")
+        t = cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+        t.names = {int(k): v for k, v in t.names.items()}
+        t.team_history = {int(k): v for k, v in t.team_history.items()}
+        t.settings = {**DEFAULT_SETTINGS, **t.settings}
+        t.game = engine_cls.from_dict(game) if game else None
+        return t
 
 
 # ---------------------------------------------------------- components
@@ -146,7 +197,7 @@ class Components:
         self.prefix = prefix
 
     def cid(self, table: Table, action: str, arg: str = "") -> str:
-        return f"{self.prefix}:{table.channel_id}:{table.game_id}:{action}:{arg}"
+        return f"{self.prefix}:{table.channel_id}:{table.id}:{action}:{arg}"
 
     def button(self, table: Table, label: str, action: str, arg: str = "",
                style=discord.ButtonStyle.secondary, emoji: Optional[str] = None,
@@ -165,8 +216,8 @@ class Components:
     @staticmethod
     def view(*items: discord.ui.Item) -> discord.ui.View:
         # Clicks are routed by the DynamicItems above, not by this View object, so it can
-        # expire almost immediately. That keeps discord.py from holding every prompt's View in
-        # memory forever. Expiring doesn't remove or disable the buttons in Discord.
+        # expire almost immediately. That keeps discord.py from holding every prompt's View
+        # in memory forever. Expiring doesn't remove or disable the buttons in Discord.
         v = discord.ui.View(timeout=1)
         for it in items:
             v.add_item(it)
@@ -185,18 +236,22 @@ def mention(pid: int) -> str:
     return f"<@{pid}>"
 
 
-def is_moderator(interaction: discord.Interaction, table: Table) -> bool:
-    if interaction.user.id == table.host_id:
-        return True
-    perms = getattr(interaction.user, "guild_permissions", None)
-    return bool(perms and (perms.manage_guild or perms.manage_channels))
+def chunks(text: str, limit: int = 1900) -> list[str]:
+    """Split long text on line breaks into Discord-sized parts (from The Modfather)."""
+    out, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > limit:
+            out.append(cur + line[:limit])
+            cur, line = "", line[limit:]
+        if len(cur) + len(line) + 1 > limit:
+            out.append(cur)
+            cur = ""
+        cur += line + "\n"
+    if cur.strip():
+        out.append(cur)
+    return out or [""]
 
 
-def lobby_embed(table: Table, title: str, description: str, extra: str = "") -> discord.Embed:
-    e = discord.Embed(title=title, description=description, color=0x5865F2)
-    players = "\n".join(f"{i + 1}. {table.name(p)}" for i, p in enumerate(table.lobby)) or "_nobody yet_"
-    e.add_field(name=f"Players ({len(table.lobby)}/{MAX_PLAYERS})", value=players, inline=False)
-    if extra:
-        e.add_field(name="Setup", value=extra, inline=False)
-    e.set_footer(text=f"Host: {table.name(table.host_id)} · needs {MIN_PLAYERS}-{MAX_PLAYERS} players")
-    return e
+def cap(s: str) -> str:
+    """Capitalise the first letter only ("the Hunter" -> "The Hunter")."""
+    return s[:1].upper() + s[1:]

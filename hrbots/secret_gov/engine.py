@@ -15,9 +15,8 @@ import random
 from dataclasses import dataclass, field
 from typing import Optional
 
-
-class GameError(Exception):
-    """Raised when an action is not legal right now. Message is user-facing."""
+from ..errors import GameError  # noqa: F401  (re-exported)
+from ..serial import int_keys, opt_int, rng_dump, rng_load
 
 
 @dataclass
@@ -99,6 +98,7 @@ class SecretGovGame:
         self.special_return: Optional[int] = None   # who called a special election
 
         self.votes: dict[int, bool] = {}
+        self.current_votes: dict[int, bool] = {}   # the last completed vote
         self.pres_hand: list[str] = []
         self.chan_hand: list[str] = []
         self.veto_refused = False
@@ -232,9 +232,12 @@ class SecretGovGame:
         self.election_tracker = 0
         events.append(Event("enacted", {"policy": policy, "chaos": chaos,
                                         "blue": self.blue_enacted, "red": self.red_enacted}))
-        self.history.append({"round": self.round, "president": None if chaos else self.president,
-                             "chancellor": None if chaos else self.chancellor,
-                             "policy": policy, "chaos": chaos})
+        entry = {"round": self.round, "president": None if chaos else self.president,
+                 "chancellor": None if chaos else self.chancellor,
+                 "policy": policy, "chaos": chaos}
+        if not chaos:
+            entry["votes"] = dict(self.current_votes)
+        self.history.append(entry)
         self._reshuffle_if_needed(events)
         if self.blue_enacted >= BLUE_TO_WIN:
             self._end("blue", "policies", events)
@@ -280,16 +283,20 @@ class SecretGovGame:
         events.append(Event("vote_result", {"votes": dict(self.votes), "passed": passed,
                                             "president": self.president,
                                             "chancellor": self.chancellor}))
+        self.current_votes = dict(self.votes)
         if not passed:
             self.history.append({"round": self.round, "president": self.president,
                                  "chancellor": self.chancellor, "policy": None,
-                                 "rejected": True})
+                                 "rejected": True, "votes": dict(self.votes)})
             self._failed_government(events)
             return events
         self.last_president = self.president
         self.last_chancellor = self.chancellor
         if self.red_enacted >= BOSS_DANGER:
             if self.roles[self.chancellor] == "boss":
+                self.history.append({"round": self.round, "president": self.president,
+                                     "chancellor": self.chancellor, "policy": None,
+                                     "boss_elected": True, "votes": dict(self.votes)})
                 self._end("red", "boss_elected", events)
                 return events
             events.append(Event("not_boss", {"chancellor": self.chancellor}))
@@ -339,7 +346,8 @@ class SecretGovGame:
             self.chan_hand = []
             events.append(Event("veto_accepted"))
             self.history.append({"round": self.round, "president": self.president,
-                                 "chancellor": self.chancellor, "policy": None, "vetoed": True})
+                                 "chancellor": self.chancellor, "policy": None, "vetoed": True,
+                                 "votes": dict(self.current_votes)})
             self._reshuffle_if_needed(events)
             self._failed_government(events)
         else:
@@ -391,6 +399,126 @@ class SecretGovGame:
                 self._new_round(events)
         return events
 
+    # ------------------------------------------------------------ deadlines
+    def timeout(self) -> list[Event]:
+        """Apply the default action when the current step's deadline passes.
+
+        nominate -> the presidency passes and it counts as a failed government
+        vote     -> anyone who hasn't voted counts as a no
+        hands    -> a random card is discarded / enacted
+        veto     -> the veto is refused
+        powers   -> peek is shown and logged; other powers pick a random legal target
+        """
+        if self.phase == OVER:
+            raise GameError("The game is over.")
+        events: list[Event] = []
+        if self.phase == NOMINATE:
+            events.append(Event("timeout", {"step": NOMINATE, "player": self.president}))
+            self.history.append({"round": self.round, "president": self.president,
+                                 "chancellor": None, "policy": None, "skipped": True})
+            self._failed_government(events)
+        elif self.phase == VOTE:
+            missing = [p for p in self.alive if p not in self.votes]
+            events.append(Event("timeout", {"step": VOTE, "missing": missing}))
+            for p in missing:
+                self.votes[p] = False
+            events += self._resolve_vote()
+        elif self.phase == LEG_PRES:
+            events.append(Event("timeout", {"step": LEG_PRES, "player": self.president}))
+            events += self.president_discard(self.president, self.rng.randrange(len(self.pres_hand)))
+        elif self.phase == LEG_CHAN:
+            events.append(Event("timeout", {"step": LEG_CHAN, "player": self.chancellor}))
+            events += self.chancellor_enact(self.chancellor, self.rng.randrange(len(self.chan_hand)))
+        elif self.phase == VETO:
+            events.append(Event("timeout", {"step": VETO, "player": self.president}))
+            events += self.answer_veto(self.president, False)
+        elif self.phase == POWER:
+            events.append(Event("timeout", {"step": POWER, "player": self.president,
+                                            "power": self.pending_power}))
+            if self.pending_power == PEEK:
+                events += self.peek(self.president)
+            else:
+                events += self.use_power(self.president, self.rng.choice(self.power_targets()))
+        return events
+
+    def modkill(self, target: int) -> list[Event]:
+        """Remove a player for inactivity or rule-breaking, between governments only.
+
+        Uses no power and changes no tracker. If the boss is removed the game does NOT
+        end automatically; the host decides the result.
+        """
+        if self.phase != NOMINATE:
+            raise GameError("Modkills can only happen between governments, while a nomination "
+                            "is pending. Replace the player or wait for the current step to finish.")
+        if target not in self.alive:
+            raise GameError("That player isn't alive.")
+        if len(self.alive) <= 3:
+            raise GameError("Too few players are left to remove another one. End the game instead.")
+        events = [Event("modkilled", {"target": target, "boss": self.roles[target] == "boss"})]
+        if target == self.president:
+            nxt = self._next_alive_after(target)
+            self.alive.remove(target)
+            self.president = nxt
+            self._start_nomination(events)
+        else:
+            self.alive.remove(target)
+            events.append(Event("nominate", {"president": self.president}))
+        return events
+
+    # ---------------------------------------------------------- persistence
+    def to_dict(self) -> dict:
+        return {
+            "rng": rng_dump(self.rng), "seats": self.seats, "roles": self.roles,
+            "alive": self.alive, "deck": self.deck, "discard": self.discard,
+            "blue_enacted": self.blue_enacted, "red_enacted": self.red_enacted,
+            "election_tracker": self.election_tracker, "president": self.president,
+            "chancellor": self.chancellor, "last_president": self.last_president,
+            "last_chancellor": self.last_chancellor, "special_return": self.special_return,
+            "votes": self.votes, "current_votes": self.current_votes,
+            "pres_hand": self.pres_hand, "chan_hand": self.chan_hand,
+            "veto_refused": self.veto_refused, "pending_power": self.pending_power,
+            "investigated": sorted(self.investigated), "phase": self.phase,
+            "winner": self.winner, "win_reason": self.win_reason, "round": self.round,
+            "history": self.history, "private_log": self.private_log,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "SecretGovGame":
+        g = cls.__new__(cls)
+        g.rng = rng_load(d["rng"])
+        g.seats = [int(x) for x in d["seats"]]
+        g.roles = {int(k): v for k, v in d["roles"].items()}
+        g.alive = [int(x) for x in d["alive"]]
+        g.deck, g.discard = list(d["deck"]), list(d["discard"])
+        g.blue_enacted, g.red_enacted = d["blue_enacted"], d["red_enacted"]
+        g.election_tracker = d["election_tracker"]
+        g.president = int(d["president"])
+        for k in ("chancellor", "last_president", "last_chancellor", "special_return"):
+            setattr(g, k, opt_int(d[k]))
+        g.votes = {int(k): v for k, v in d["votes"].items()}
+        g.current_votes = {int(k): v for k, v in d.get("current_votes", {}).items()}
+        g.pres_hand, g.chan_hand = list(d["pres_hand"]), list(d["chan_hand"])
+        g.veto_refused, g.pending_power = d["veto_refused"], d["pending_power"]
+        g.investigated = {int(x) for x in d["investigated"]}
+        g.phase, g.winner, g.win_reason = d["phase"], d["winner"], d["win_reason"]
+        g.round = d["round"]
+        g.history = []
+        for h in d["history"]:
+            h = dict(h)
+            if "votes" in h:
+                h["votes"] = int_keys(h["votes"])
+            g.history.append(h)
+        g.private_log = {}
+        for k, entries in d["private_log"].items():
+            out = []
+            for e in entries:
+                if e[0] == "investigate":
+                    out.append(("investigate", int(e[1]), e[2]))
+                else:
+                    out.append(("peek", list(e[1])))
+            g.private_log[int(k)] = out
+        return g
+
     # ---------------------------------------------------------- moderation
     def replace_player(self, old: int, new: int):
         """Swap a seat to a new person (keeps role, position and private notes)."""
@@ -407,6 +535,7 @@ class SecretGovGame:
         self.roles = {swap(p): r for p, r in self.roles.items()}
         self.private_log = {swap(p): v for p, v in self.private_log.items()}
         self.votes = {swap(p): v for p, v in self.votes.items()}
+        self.current_votes = {swap(p): v for p, v in self.current_votes.items()}
         self.investigated = {swap(p) for p in self.investigated}
         for attr in ("president", "chancellor", "last_president", "last_chancellor",
                      "special_return"):
@@ -419,3 +548,5 @@ class SecretGovGame:
             for k in ("president", "chancellor"):
                 if h.get(k) == old:
                     h[k] = new
+            if "votes" in h:
+                h["votes"] = {swap(p): v for p, v in h["votes"].items()}

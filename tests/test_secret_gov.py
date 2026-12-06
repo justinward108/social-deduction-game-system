@@ -214,3 +214,85 @@ def test_replace_player_keeps_role():
     role = g.roles[old]
     g.replace_player(old, 999)
     assert g.roles[999] == role and old not in g.roles and 999 in g.alive
+
+
+# ------------------------------------------------------------ timeouts, modkill, saving
+import json
+
+
+def roundtrip(g):
+    return SecretGovGame.from_dict(json.loads(json.dumps(g.to_dict())))
+
+
+@pytest.mark.parametrize("n", [5, 7, 10])
+def test_games_driven_only_by_timeouts_finish(n):
+    for seed in range(60):
+        g = SecretGovGame(list(range(1, n + 1)), rng=random.Random(seed))
+        for _ in range(500):
+            if g.phase == E.OVER:
+                break
+            g.timeout()
+            g = roundtrip(g)            # save/load between every step
+            assert cards_total(g) == 17
+        assert g.phase == E.OVER
+
+
+def test_nominate_timeout_counts_as_failed_government():
+    g = fresh()
+    pres = g.president
+    g.timeout()
+    assert g.election_tracker == 1 and g.president != pres
+    assert g.history[-1]["skipped"]
+
+
+def test_vote_timeout_counts_missing_as_no():
+    g = fresh()
+    g.nominate(g.president, g.eligible_chancellors()[0])
+    yes = g.alive[:3]
+    for p in yes:
+        g.vote(p, True)
+    ev = g.timeout()
+    res = next(e for e in ev if e.kind == "vote_result")
+    assert res.data["passed"] is False  # 3 of 7 is not a majority
+    assert all(res.data["votes"][p] is False for p in g.seats if p not in yes)
+
+
+def test_roundtrip_mid_game_is_identical():
+    rng = random.Random(4)
+    g = SecretGovGame(list(range(1, 9)), rng=random.Random(9))
+    for _ in range(25):
+        if g.phase == E.OVER:
+            break
+        g.timeout()
+    h = roundtrip(g)
+    assert h.to_dict() == g.to_dict()
+    # the random stream continues identically
+    assert h.rng.random() == g.rng.random()
+
+
+def test_modkill_rules():
+    g = fresh(n=7, seed=2)
+    target = next(p for p in g.alive if p != g.president and g.roles[p] != "boss")
+    g.modkill(target)
+    assert target not in g.alive and g.phase == E.NOMINATE
+    pres = g.president
+    g.modkill(pres) if g.roles[pres] != "boss" else None
+    if g.roles.get(pres) != "boss":
+        assert g.president != pres and g.phase == E.NOMINATE
+    g.nominate(g.president, g.eligible_chancellors()[0])
+    with pytest.raises(GameError):
+        g.modkill(g.alive[0])   # not between governments
+    boss_game = fresh(n=7, seed=3)
+    ev = boss_game.modkill(boss_game.boss()) if boss_game.boss() != boss_game.president else None
+    if ev:
+        assert ev[0].data["boss"] and boss_game.phase != E.OVER  # host decides
+
+
+def test_history_keeps_votes_for_stats():
+    g = fresh()
+    elect(g, g.eligible_chancellors()[0])
+    if g.phase == E.OVER:
+        return
+    g.president_discard(g.president, 0)
+    g.chancellor_enact(g.chancellor, 0)
+    assert len(g.history[-1]["votes"]) == len(g.alive)

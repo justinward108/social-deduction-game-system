@@ -2,7 +2,7 @@ __pycache__/
 *.pyc
 .venv/
 data/
+*.db
+*.db-journal
 .env
-*.env
 .pytest_cache/
-!deploy/example.env
