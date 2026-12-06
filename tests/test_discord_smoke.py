@@ -160,21 +160,22 @@ def setup_cog(tmp_path, monkeypatch, module):
 PATTERN = re.compile(r"(?P<p>\w+):(?P<ch>\d+):(?P<gid>[0-9a-f]+):(?P<act>[a-z_]+):(?P<arg>[\w-]*)(?::sel)?$")
 
 
-def find(ch, act, user=None):
-    """Latest component with this action that `user` can see."""
+def find(ch, act, user=None, prefix=None, arg_start=""):
+    """Latest component with this action (and game prefix) that `user` can see."""
     for m in reversed(ch.messages):
         if m.ephemeral and m.to != user:
             continue
         for item in m.components:
             mt = PATTERN.match(item.custom_id)
             assert mt, item.custom_id
-            if mt["act"] == act:
+            if mt["act"] == act and (prefix is None or mt["p"] == prefix) \
+                    and mt["arg"].startswith(arg_start):
                 return m, item, mt
     return None
 
 
-async def click(cog, ch, users, uid, act, values=None, expect_ok=True):
-    hit = find(ch, act, uid)
+async def click(cog, ch, users, uid, act, values=None, expect_ok=True, arg_start=""):
+    hit = find(ch, act, uid, cog.ui.prefix, arg_start)
     assert hit, f"no {act} component visible to {uid}"
     m, item, mt = hit
     inter = FakeInteraction(ch, users[uid], m, values)

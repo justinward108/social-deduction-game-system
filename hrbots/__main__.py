@@ -1,4 +1,5 @@
-"""Run a bot:  python -m hrbots secret_gov   |   python -m hrbots quest   |   python -m hrbots both
+"""Run the bot:  python -m hrbots            (both games, the normal setup)
+               python -m hrbots secret_gov | quest   (just one game)
 
 Environment variables:
   DISCORD_TOKEN   bot token (required)
@@ -20,7 +21,7 @@ GAMES = {
 
 
 def main():
-    which = sys.argv[1] if len(sys.argv) > 1 else ""
+    which = sys.argv[1] if len(sys.argv) > 1 else "both"
     if which not in (*GAMES, "both"):
         print(__doc__)
         sys.exit(2)

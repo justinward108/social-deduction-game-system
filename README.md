@@ -1,13 +1,16 @@
-# Hidden-role Discord bots
+# remade-social-deduction
 
-Two complete social deduction games for Discord, run from one Python codebase:
+One Discord bot that runs two complete social deduction games:
 
 | Game | Plays like | Command group | Default theme |
 |---|---|---|---|
 | `secret_gov` | Secret Hitler | `/gov` | **Council of Shadows** (Reformists, Usurpers, the Tyrant) |
 | `quest` | The Resistance: Avalon | `/quest` | **The Expedition** (Explorers, Saboteurs, the Cartographer…) |
 
-You can run them as **two separate bots** (two tokens, two names and avatars) or as one bot with both.
+Both games can run at the same time, as many as you like. Each channel or thread can hold one
+game of each kind, so a `/gov` game and a `/quest` game can even share a channel, and the same
+people can play both. The games keep separate state, buttons and commands, so they never get in
+each other's way. (You can still run just one game with `python -m hrbots secret_gov` or `quest`.)
 There's no artwork: everything is text, emoji and Discord embeds. See `LICENSE.md` and `NOTICE.md`.
 
 ## What's implemented
@@ -41,7 +44,7 @@ There's no artwork: everything is text, emoji and Discord embeds. See `LICENSE.m
 - Stale buttons from earlier rounds or earlier games are refused
 - Theme files rename everything players see
 
-## Discord setup (once per bot)
+## Discord setup (once)
 
 1. https://discord.com/developers/applications → **New Application**. Name it and set an avatar
    (use your own art; see Licensing below).
@@ -50,16 +53,15 @@ There's no artwork: everything is text, emoji and Discord embeds. See `LICENSE.m
    View Channels, Send Messages, Send Messages in Threads, Embed Links, Read Message History.
    Or use this URL with your application id:
    `https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=274877991936`
-4. Repeat for the second bot if you're running them separately.
 
 ## Run locally
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-export DISCORD_TOKEN=...            # the token for this bot
+export DISCORD_TOKEN=...            # the bot's token
 export DEV_GUILD_ID=...             # optional: your test server id, for instant slash commands
-python -m hrbots secret_gov         # or: quest   |   both
+python -m hrbots                    # both games (or: secret_gov | quest for just one)
 ```
 
 Without `DEV_GUILD_ID`, commands sync globally, which can take a while to show up the first time.
@@ -73,18 +75,16 @@ sudo chown modfather: /opt/hidden-role-bots
 cd /opt/hidden-role-bots
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
-sudo cp deploy/example.env /etc/hrbots/secret_gov.env   # set its token, HRBOTS_DATA=/opt/hidden-role-bots/data
-sudo cp deploy/example.env /etc/hrbots/quest.env        # set its token, same or separate data folder
-sudo chmod 600 /etc/hrbots/*.env
-sudo cp deploy/hrbots@.service /etc/systemd/system/
+sudo cp deploy/example.env /etc/hrbots/hrbots.env      # paste the token in
+sudo chmod 600 /etc/hrbots/hrbots.env
+sudo cp deploy/hrbots.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now hrbots@secret_gov hrbots@quest
-journalctl -u hrbots@quest -f        # logs
+sudo systemctl enable --now hrbots
+journalctl -u hrbots -f              # logs
 ```
 
-The unit runs as `modfather`; change `User=` in `deploy/hrbots@.service` to use a different account.
-The two games save to separate subfolders (`data/secret_gov`, `data/quest`), so they can share
-one `HRBOTS_DATA` folder.
+The unit runs as `modfather`; change `User=` in `deploy/hrbots.service` to use a different account.
+The two games save to separate subfolders (`data/secret_gov` and `data/quest`).
 
 ## How a game goes
 
@@ -96,7 +96,8 @@ one `HRBOTS_DATA` folder.
 5. If someone drops out, the host runs `/gov replace @old @new`. The new player gets the same
    seat, role and private notes.
 
-One game per channel. Run several at once in different channels or threads.
+Each channel or thread holds one game of each kind at a time. For more simultaneous games, use more
+channels or threads.
 
 ## Themes
 
@@ -137,4 +138,6 @@ The tests cover:
   2-fail quest, seer token passing, assassination
 - complete games driven through the Discord layer with fake Discord objects: every click goes
   through the real custom IDs, and Discord's message/embed/component size limits are checked
+- a game of each running at once in the same channel with overlapping players, plus both games
+  loading together into one real discord.py bot
 - save/reload after a restart
