@@ -21,12 +21,12 @@ UNIQUE_ROLES = {"oracle", "warden", "assassin", "mimic", "phantom", "rogue"}
 class QuestCog(BaseGameCog):
     GAME_KEY = "quest"
     PREFIX = "qs"
-    COMMAND_GROUP = "quest"
-    DEFAULT_THEME = "expedition"
+    COMMAND_GROUP = "avalon"
+    DEFAULT_THEME = "avalon"
     ICON = "🧭"
     ENGINE = QuestGame
     HAS_DEATHS = False
-    GAME_DESCRIPTION = "the quest-team game"
+    GAME_DESCRIPTION = "Avalon"
 
     def rname(self, table: Table, role: str) -> str:
         return self.T(table)[role]
@@ -553,7 +553,7 @@ class QuestCog(BaseGameCog):
                 await reply_ephemeral(inter, "\n".join(rows[-30:]) or "Nothing yet.")
 
         @group.command(name="votes", description="How everyone voted on a team, or every vote in order")
-        @app_commands.describe(proposal="Proposal number from /quest history (default: the latest vote)",
+        @app_commands.describe(proposal="Proposal number from /avalon history (default: the latest vote)",
                                history="List every vote and change in order, with times")
         async def votes(inter: discord.Interaction, proposal: Optional[int] = None, history: bool = False):
             async with Guard(inter):
@@ -683,7 +683,7 @@ def rules_text(t: dict) -> str:
 • {cap(t['rogue'])}: a {t['minion']} who doesn't know the others and isn't known by them (and isn't in team chat), but {t['oracle']} sees them.
 • {cap(t['seer'])} (optional token): after {q}s 2, 3 and 4 its holder privately learns one player's side, then hands it to them. Nobody holds it twice.
 
-`/quest claim` records role claims; `/quest claims` flags counterclaims."""
+`/avalon claim` records role claims; `/avalon claims` flags counterclaims."""
 
 
 async def setup(bot):

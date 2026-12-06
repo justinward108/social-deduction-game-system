@@ -1,57 +1,53 @@
 # remade-social-deduction
 
-One Discord bot that runs two complete social deduction games, built on the same systems as
-[The Modfather](https://github.com/justinward108/the-modfather):
+A private Discord bot that runs **Secret Hitler** (`/sh`) and **The Resistance: Avalon** (`/avalon`),
+built on the same systems as [The Modfather](https://github.com/justinward108/the-modfather).
+It's an unofficial fan bot for a private server; see `LICENSE.md` and `NOTICE.md`.
 
-| Command | Plays like | Default theme |
-|---|---|---|
-| `/gov` | Secret Hitler | **Council of Shadows** (Reformists, Usurpers, the Tyrant) |
-| `/quest` | The Resistance: Avalon | **The Expedition** (Explorers, Saboteurs, the Cartographer…) |
-
-Both games can run at the same time: each channel or thread holds one game of each kind, so a
-`/gov` game and a `/quest` game can even share a channel with the same people playing both.
-There's no artwork: everything is text, emoji and embeds. See `LICENSE.md` and `NOTICE.md`.
+Both games can run at the same time: each channel or thread holds one game of each, so a `/sh` game
+and an `/avalon` game can even share a channel with the same people playing both. There's no
+artwork: everything is text, emoji and embeds. All rules text is written fresh, not copied from the
+rulebooks.
 
 **Hosting? Read the [host guide](docs/HOST_GUIDE.md).** **Playing? Read the [player guide](docs/PLAYER_GUIDE.md).**
 
 ## Features
 
 **The games**
-- `/gov` (5–10 players): correct role counts and who-knows-whom, 17-card deck with reshuffles, term
+- **Secret Hitler** (`/sh`, 5–10 players): correct role counts and who-knows-whom, 17-card deck with reshuffles, term
   limits, the failed-government tracker and chaos, every power for every player count (inspect,
   peek, special election, execution), veto, all four win conditions
-- `/quest` (5–10 players): team sizes per player count, the two-fail 4th quest at 7+, leader rotation,
-  five rejections losing, good players limited to success, optional roles (oracle + assassin, warden,
-  mimic, phantom, rogue) and an optional inspection token, assassination
+- **Avalon** (`/avalon`, 5–10 players): team sizes per player count, the two-fail 4th quest at 7+,
+  leader rotation, five rejections losing, good players limited to Success, optional roles (Merlin +
+  the Assassin, Percival, Morgana, Mordred, Oberon) and the Lady of the Lake, assassination
 
 **From The Modfather**
 - **Signups** post with Join / Leave / Sub list; a max player count; host add/remove; the post is
   pinned, kept after the start ("signups closed"), restorable with `host signups`, and repaired after
   a restart
 - **Substitutes**: sub list, `quit`, automatic replacement requests when a player leaves the server,
-  `host replace` (defaults to the first sub). **Re-entry rule:** anyone who has held a hidden-team
-  seat can't take a majority-team seat
+  `host replace` (defaults to the first sub). **Re-entry rule:** anyone who has held a Fascist/Hitler
+  or evil seat can't take a Liberal or good seat
 - **Hosts**: co-hosts, host transfer, scoped assistants (one player's room, the team chat, or a full
   GM overview for non-players)
-- **Channels**: a host room, a hidden-team chat (on by default; **the Tyrant and the rogue are left
-  out**, because they don't know their team), dead chat for eliminated players, optional private
+- **Channels**: a host room, a Fascist / Minions of Mordred chat (on by default; **Hitler and Oberon are left out**), dead chat for executed players, optional private
   player rooms, game roles for pinging; `host cleanup` deletes them afterwards
 - **Private information** is shown privately when you act, with durable DM copies (and player-room
   copies). If no host is playing, the host room gets the secret overview and every private result;
   **if any host is playing, the host room gets nothing secret**
-- **Muting**: eliminated `/gov` players can't post in the game channel; the channel's original
+- **Muting**: executed Secret Hitler players can't post in the game channel; the channel's original
   permissions are saved first and restored at the end
 - **Pins**: signups, the game start, enacted policies and quest results, executions, special
   elections, the assassination phase, announcements, deadline changes and the result
 - **Timing per game**: live, or a deadline on every step with reminders and a default action when it
   passes (or the host decides). `host deadline`, `host extend`, `host skip`; deadlines show in each
   reader's own timezone
-- **Typed votes** (`Aye`, `Nay`, `vote: approve`…) alongside the buttons
+- **Typed votes** (`Ja`, `Nein`, `vote: approve`…) alongside the buttons
 - **Vote history** with times and changes; **vote stats** that only use public results while the
   game runs and show the full breakdown afterwards
-- **Claims**: `/gov` card claims per government with impossible combinations flagged, inspection and
-  peek claims checked against the public record; `/quest` role claims with counterclaims flagged
-- **Host announcements**, manual channel lock/unlock, cancel, end (with or without naming a winner), modkill (`/gov`)
+- **Claims**: Secret Hitler card claims per government with impossible combinations flagged, inspection and
+  peek claims checked against the public record; Avalon role claims with counterclaims flagged
+- **Host announcements**, manual channel lock/unlock, cancel, end (with or without naming a winner), modkill (`/sh`)
 - `/help` command browser, `/learn` lessons with practice questions, the 4,000-character `/notes`
   notebook (kept after the game; stale edits are never saved over newer ones), `/config` for the
   admin role, host role and server timezone
@@ -59,7 +55,7 @@ There's no artwork: everything is text, emoji and embeds. See `LICENSE.md` and `
 
 Not brought over because they don't fit these games: the web dashboard and AI theme drafts (themes
 are JSON files for now), role editing, custom night actions, death-reveal options, resurrection,
-revives, and modkill in `/quest` (its team sizes are fixed, so replace the player instead).
+revives, and modkill in `/avalon` (its team sizes are fixed, so replace the player instead).
 
 ## Setting up
 
@@ -104,20 +100,23 @@ python -m pytest -q
 
 ## Themes
 
-Themes are JSON files in `themes/secret_gov/` and `themes/quest/`. Copy one, change the words,
-restart the bot, then use `/gov new theme:<filename>`. Every key in the existing files must be
-present. Included: `council` (default) and `classic` (the original Secret Hitler names, used under
-its CC license) for `/gov`; `expedition` (default) for `/quest`.
+The defaults are the real games (`secret_hitler`, `avalon`). Two alternative name sets are included
+if you ever want a reskin: `council` (Reformists, Usurpers, the Tyrant) and `expedition` (Explorers,
+Saboteurs, the Cartographer). Themes are JSON files in `themes/secret_gov/` and `themes/quest/`; copy
+one, change the words, restart the bot, and pick it with `/sh new theme:`. Every key in the existing
+files must be present.
 
 ## Licensing (short version; not legal advice)
 
-- **Secret Hitler** is CC BY-NC-SA 4.0. The adapted files carry that license: credit it, keep it
-  non-commercial, share changes under the same license. The license doesn't cover its trademark, so
-  don't call the bot "Secret Hitler".
-- **Avalon / The Resistance** have no open license. `/quest` reimplements only the mechanics with
-  original names and text. Keep the publisher's names and art out of the bot's name, avatar and
-  description.
-- Don't use either game's art, logos or card layouts anywhere.
+This is a private, non-commercial bot for a private server.
+
+- **Secret Hitler** is CC BY-NC-SA 4.0. The adapted files carry that license and the bot credits it
+  in `/sh rules` and on the board. Keep it non-commercial; if you ever share changed versions, they
+  stay under the same license.
+- **Avalon** has no open license. The bot uses its names and implements its mechanics; it doesn't
+  copy its rulebook text or art. That's a reasonable footing for a private server. If the bot ever
+  goes public, switch `/avalon` to the `expedition` theme and rename the command first.
+- No art, logos or card layouts from either game are used anywhere.
 
 ## Tests
 

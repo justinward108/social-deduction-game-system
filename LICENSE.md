@@ -2,7 +2,7 @@
 
 This repository has two licenses because its two games have different origins.
 
-## 1. The Secret Hitler adaptation: CC BY-NC-SA 4.0
+## 1. Secret Hitler: CC BY-NC-SA 4.0
 
 These paths adapt the rules of *Secret Hitler*, which its creators released under the
 Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International license:
@@ -22,7 +22,7 @@ What that means in practice:
 
 ## 2. Everything else: MIT
 
-All other files, including the Avalon-style quest game (`hrbots/quest/`, `themes/quest/`), the
+All other files, including the Avalon game (`hrbots/quest/`, `themes/quest/`), the
 shared bot code (everything else under `hrbots/`, some of it adapted from The Modfather by the
 same author), docs, tests and deploy files:
 

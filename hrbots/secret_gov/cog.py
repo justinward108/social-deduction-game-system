@@ -25,12 +25,12 @@ POWER_ICON = {E.INVESTIGATE: "🔍", E.PEEK: "👁️", E.SPECIAL: "🗳️", E.
 class SecretGovCog(BaseGameCog):
     GAME_KEY = "secret_gov"
     PREFIX = "sg"
-    COMMAND_GROUP = "gov"
-    DEFAULT_THEME = "council"
+    COMMAND_GROUP = "sh"
+    DEFAULT_THEME = "secret_hitler"
     ICON = "🏛️"
     ENGINE = SecretGovGame
     HAS_DEATHS = True
-    GAME_DESCRIPTION = "the hidden-government game"
+    GAME_DESCRIPTION = "Secret Hitler"
 
     # ================================================================ small helpers
     def policy(self, table: Table, p: str) -> str:
@@ -761,12 +761,11 @@ def rules_text(t: dict) -> str:
 
 **Powers.** Some {rp} policies give the {P} a power: inspect a player's team, look at the top 3 policies, choose the next {P}, or {t['kill_verb']} a player. After 5 {rp} policies the {C} may propose a veto; if the {P} agrees, both cards are discarded and it counts as a failed government.
 
-The deck has 6 {bp} and 11 {rp} policies. `/gov claim` records what you say you drew; `/gov claims` flags claims that can't both be true."""
+The deck has 6 {bp} and 11 {rp} policies. `/sh claim` records what you say you drew; `/sh claims` flags claims that can't both be true."""
     if t.get("attribution"):
         text += f"\n\n_{t['attribution']}_"
-    text += ("\n\n_Rules adapted from Secret Hitler (Goat, Wolf, & Cabbage), CC BY-NC-SA 4.0: "
-             "https://creativecommons.org/licenses/by-nc-sa/4.0/ — rewritten and changed for Discord. "
-             "Not affiliated with or endorsed by the publisher._")
+    text += ("\n\n_Rules summarised from Secret Hitler (Goat, Wolf, & Cabbage), CC BY-NC-SA 4.0: "
+             "https://creativecommons.org/licenses/by-nc-sa/4.0/ — reworded for Discord. Unofficial._")
     return text
 
 

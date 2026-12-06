@@ -20,7 +20,7 @@ from .store import NOTE_LIMIT
 
 log = logging.getLogger("hrbots")
 
-TOPICS = {"overview": "Getting started", "gov": "/gov — hidden government", "quest": "/quest — quest teams",
+TOPICS = {"overview": "Getting started", "sh": "/sh — Secret Hitler", "avalon": "/avalon — Avalon",
           "hosting": "Hosting and host controls", "other": "Notes, lessons and settings"}
 
 
@@ -37,7 +37,7 @@ def all_commands(bot) -> list[app_commands.Command]:
 def category(name: str) -> str:
     if " host " in f" {name} ":
         return "hosting"
-    if name.split()[0] in ("gov", "quest"):
+    if name.split()[0] in ("sh", "avalon"):
         return name.split()[0] if name.split()[1:2] not in (["new"], ["start"]) else "hosting"
     return "other"
 
@@ -63,12 +63,12 @@ def help_page(bot, owner: int, topic: str = "overview", command: Optional[str] =
             embed.set_footer(text="[Brackets] mean optional")
     elif topic == "overview":
         embed.description = (
-            "**Two games, one bot.** `/gov` is the hidden-government game; `/quest` is the quest-team game. "
+            "**Two games, one bot.** `/sh` is Secret Hitler; `/avalon` is The Resistance: Avalon. "
             "Both can run at once, even in the same channel.\n\n"
             "**New?** `/learn` has short private lessons with practice questions.\n"
-            "**Playing?** Press **See my role** when the game starts (or use `/gov role` / `/quest role`), "
+            "**Playing?** Press **See my role** when the game starts (or use `/sh role` / `/avalon role`), "
             "then follow the bot's pings. `info` shows your private results; `board` shows the state of play.\n"
-            "**Hosting?** `/gov new` or `/quest new` opens signups; press **Start** when everyone's in.\n\n"
+            "**Hosting?** `/sh new` or `/avalon new` opens signups; press **Start** when everyone's in.\n\n"
             "Pick a topic below for command lists, or use `/help command:` for one command's options.")
     else:
         embed.title += " · " + TOPICS.get(topic, "")

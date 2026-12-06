@@ -190,7 +190,7 @@ def test_deadlines_reminders_and_auto_timeout(tmp_path):
         assert "⏰ Due" in next(m.content for m in reversed(w.channel.public) if "Nominate" in m.content)
         pres = t.game.president
         await cog.tick(t.deadline - 1800)       # inside the 1h reminder window
-        assert any(m.content.startswith("⏰ The Speaker's nomination is due") for m in w.channel.public)
+        assert any(m.content.startswith("⏰ The President's nomination is due") for m in w.channel.public)
         await cog.tick(t.deadline + 1)          # deadline passes: presidency moves on
         assert t.game.president != pres and t.game.election_tracker == 1
         assert t.deadline > time.time()          # the new step has its own deadline
@@ -264,7 +264,7 @@ def test_typed_votes(tmp_path, monkeypatch):
         await w.click(cog, g.president, "nominate", [str(g.eligible_chancellors()[0])])
         voters = list(g.alive)
         for i, p in enumerate(voters):
-            msg = FakeMessage(w.channel, "Aye!" if i % 2 == 0 else "vote: nay")
+            msg = FakeMessage(w.channel, "Ja!" if i % 2 == 0 else "vote: nein")
             msg.author = w.people[p]
             msg.guild = w.guild
             await cog.on_message(msg)
@@ -296,14 +296,14 @@ def test_gov_claims_flag_conflicts(tmp_path):
         await w.click(cog, pres, "discard")
         await w.click(cog, chan, "hand")
         await w.click(cog, chan, "enact")
-        await w.run(cog, "claim", w.people[pres], cards="RRD")
-        await w.run(cog, "claim", w.people[chan], cards="DD")
+        await w.run(cog, "claim", w.people[pres], cards="LLF")
+        await w.run(cog, "claim", w.people[chan], cards="FF")
         board = cog.claims_board(t)
         assert "claims conflict" in board
         await w.run(cog, "claim", w.people[pres], inspected=w.people[chan], result="red")
         assert "no public record of that inspection" in cog.claims_board(t)
         await w.run(cog, "unclaim", w.people[chan])
-        assert "DD" not in cog.claims_board(t)
+        assert "FF" not in cog.claims_board(t)
         assert len(t.claim_log) == 4
         assert not w.crashes()
         await w.store.close()
@@ -338,7 +338,7 @@ def test_votestats_hide_alignment_until_the_end(tmp_path):
             await gov_step(w, cog, rng)
         mid = cog.vote_stats(t, full=False)
         assert "governments with a" not in mid
-        for role in ("Usurper", "Tyrant"):
+        for role in ("Fascist", "Hitler"):
             assert f"({role})" not in mid
         for _ in range(400):
             if not await gov_step(w, cog, rng):
@@ -508,7 +508,7 @@ def test_help_and_learn_pages(tmp_path):
         for topic in ("overview", "gov", "quest", "hosting", "other"):
             embed, view = help_page(w.bot, 1, topic)
             FakeMessage(w.channel, embed=embed, view=view)      # size checks
-        embed, _ = help_page(w.bot, 1, command="gov host deadline")
+        embed, _ = help_page(w.bot, 1, command="sh host deadline")
         assert "deadline" in embed.title
         for i in range(len(learning.LESSONS)):
             for ans in (None, 0, 1, 2):

@@ -1,28 +1,26 @@
 # Notices and attribution
 
-## Secret Hitler (adapted)
+This is an unofficial, non-commercial fan bot for a private Discord server.
 
-The `/gov` game is adapted from **Secret Hitler**, designed by Max Temkin, Mike Boxleiter and
-Tommy Maranges, published by Goat, Wolf, & Cabbage LLC. https://www.secrethitler.com/
+## Secret Hitler
 
-Secret Hitler is licensed under CC BY-NC-SA 4.0:
-https://creativecommons.org/licenses/by-nc-sa/4.0/
+`/sh` is an adaptation of **Secret Hitler**, designed by Max Temkin, Mike Boxleiter and Tommy
+Maranges, published by Goat, Wolf, & Cabbage LLC. https://www.secrethitler.com/
 
-**Changes made:** the rules were re-implemented as Discord bot software, all rules text was
-rewritten, and the default theme (`council`) replaces the original names. The optional `classic`
-theme uses the original role and policy names. **No artwork, graphics, logos or layout from the
-original game are included.** The original materials are provided as-is, without warranties.
+Secret Hitler is licensed under CC BY-NC-SA 4.0: https://creativecommons.org/licenses/by-nc-sa/4.0/
 
-This project is not affiliated with, sponsored by, or endorsed by Goat, Wolf, & Cabbage LLC or
-the game's creators.
+**Changes made:** the rules were re-implemented as Discord bot software and the rules text was
+rewritten. **No artwork, graphics, logos or layout from the original game are included.** The
+original materials are provided as-is, without warranties. Not affiliated with, sponsored by, or
+endorsed by Goat, Wolf, & Cabbage LLC or the game's creators.
 
-## The quest game (`/quest`)
+## The Resistance: Avalon
 
-The `/quest` game is an independent implementation of team-building, voting and hidden-loyalty
-mechanics of the kind found in social deduction games such as *The Resistance: Avalon*.
-It contains no text, names, artwork, logos or trade dress from those games. All names come from
-original theme files.
+`/avalon` implements the game **The Resistance: Avalon** by Don Eskridge, published by Indie Boards &
+Cards, using its role names for play on a private server. All rules and help text is original
+wording; no rulebook text, artwork, logos or card designs are included. Not affiliated with,
+sponsored by, or endorsed by Indie Boards & Cards.
 
-*The Resistance* and *Avalon* are products of Indie Boards & Cards / Indie Game Studios LLC. This
-project is not affiliated with, sponsored by, or endorsed by them. Don't use their names,
-artwork or logos in this bot's name, avatar, description or promotion.
+## Alternative themes
+
+The `council` and `expedition` themes are original name sets that can replace the official names.
